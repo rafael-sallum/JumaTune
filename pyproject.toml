@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jumatune"
+version = "0.1.0"
+description = "Lightweight command-line core for controlling mpv through JSON IPC"
+readme = "README.md"
+requires-python = ">=3.8"
+authors = [
+    { name = "JumaTune contributors" },
+]
+dependencies = []
+
+[project.scripts]
+jumatune = "jumatune.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
