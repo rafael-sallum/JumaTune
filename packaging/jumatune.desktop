@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=JumaTune
+Comment=Play YouTube audio from the system tray
+Exec=jumatune tray
+TryExec=jumatune
+Icon=audio-x-generic
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=audio;music;youtube;tray;
+StartupNotify=false

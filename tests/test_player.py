@@ -255,5 +255,19 @@ class MpvControllerStartTests(unittest.TestCase):
             self.assertEqual(socket_path.read_text(encoding="utf-8"), "keep me")
 
 
+class MpvBufferingTests(unittest.TestCase):
+    def test_runtime_buffering_uses_mpv_032_properties(self):
+        controller = MpvController()
+        controller.send_command = Mock()
+        controller.configure_buffering(5.0, 15.0)
+        self.assertEqual(
+            controller.send_command.call_args_list,
+            [
+                call(["set_property", "cache-pause-wait", 5.0]),
+                call(["set_property", "cache-secs", 15.0]),
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

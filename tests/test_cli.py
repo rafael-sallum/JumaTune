@@ -2,7 +2,7 @@ import io
 import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from jumatune.cli import main
 from jumatune.player import MpvNotRunningError, PlaybackStatus
@@ -141,6 +141,23 @@ class CliTests(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertEqual(stdout, "")
         self.assertIn("no previously played URL", stderr)
+
+    def test_tray_command_delegates_to_desktop_adapter(self):
+        controller = Mock()
+        resolver = Mock()
+        state_store = Mock()
+
+        with patch("jumatune.gtk_tray.run_tray", return_value=0) as run_tray:
+            exit_code, stdout, stderr = self.run_cli(
+                ["tray"], controller, resolver, state_store
+            )
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(stdout, "")
+        self.assertEqual(stderr, "")
+        playback_service = run_tray.call_args.args[1]
+        self.assertIs(playback_service.controller, controller)
+        self.assertIs(run_tray.call_args.args[2], state_store)
 
     def test_status_is_json(self):
         controller = Mock()

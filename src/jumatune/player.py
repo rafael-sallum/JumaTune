@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
-from .constants import ALLOWED_SPEEDS
+from .constants import ALLOWED_SPEEDS, DEFAULT_CACHE_PAUSE_WAIT, DEFAULT_CACHE_SECONDS
 
 
 class MpvError(RuntimeError):
@@ -117,8 +117,8 @@ class MpvController:
             "--cache=yes",
             "--cache-pause=yes",
             "--cache-pause-initial=yes",
-            "--cache-pause-wait=3",
-            "--cache-secs=15",
+            "--cache-pause-wait={:g}".format(DEFAULT_CACHE_PAUSE_WAIT),
+            "--cache-secs={:g}".format(DEFAULT_CACHE_SECONDS),
             "--input-ipc-server={}".format(self.socket_path),
         ]
         try:
@@ -232,6 +232,14 @@ class MpvController:
             allowed_values = ", ".join("{:.2f}".format(item) for item in ALLOWED_SPEEDS)
             raise ValueError("speed must be one of: {}".format(allowed_values))
         self.send_command(["set_property", "speed", value])
+
+    def configure_buffering(self, pause_wait: float, cache_seconds: float) -> None:
+        """Adjust mpv 0.32-compatible cache properties for the next load."""
+
+        if pause_wait < 0 or cache_seconds < 0:
+            raise ValueError("buffer values must not be negative")
+        self.send_command(["set_property", "cache-pause-wait", pause_wait])
+        self.send_command(["set_property", "cache-secs", cache_seconds])
 
     def get_status(self) -> PlaybackStatus:
         """Read a compact snapshot of player and current-media state."""

@@ -135,12 +135,26 @@ Native yt-dlp integration was added in version 0.2. It runs the system executabl
 * Improve initial network buffering while remaining compatible with mpv 0.32.0.
 * Prepare reusable state and service layers for a future tray interface without implementing that interface.
 
-### Later versions
+### Version 0.3-B / Version 0.3.0
 
-* Display a tray icon.
-* Ask for a YouTube URL.
-* Show the current title.
-* Maintain simple favorites.
+* Run a GTK 3 system tray interface with `jumatune tray`.
+* Integrate with Ayatana AppIndicator on Ubuntu, with legacy AppIndicator fallback.
+* Reuse `PlaybackService` for replay, URL playback, volume, speed, and startup.
+* Offer dynamic pause/resume, stop, replay, URL entry, volume, speed, and exit actions.
+* Show the current title/uploader without exposing temporary Googlevideo URLs.
+* Reuse an existing mpv process or start one and restore persisted preferences.
+* Shut down mpv when the user exits the tray.
+* Provide a development `.desktop` template without installing it automatically.
+
+### Version 0.4.0
+
+* Load validated, user-editable defaults from an optional `config.json`.
+* Keep configuration, dynamic state, favorites, and history in separate XDG-compatible JSON files.
+* Maintain deduplicated favorites and a configurable most-recent-first history.
+* Expose favorites and recent playback in the existing tray without duplicating media resolution.
+* Apply a configurable, more conservative cache threshold to streams identified as live by `YouTubeResolver`.
+
+### Later versions
 
 * Playlist queue.
 * Previous and next track.
@@ -171,11 +185,38 @@ These options were confirmed both in the installed mpv 0.32.0 `--list-options` o
 
 `--demuxer-readahead-secs` is not set because `--cache-secs` overrides it while the cache is active. Buffer limits can still cause mpv to resume earlier, and buffering behavior varies by stream.
 
+Version 0.4 sets the mpv 0.32 properties `cache-pause-wait` and `cache-secs` through JSON IPC immediately before loading each item. A resolver result with `is_live=true` uses `live_buffer_seconds`; recorded content, direct URLs, and unknown live status reset the general values of 3 and 15 seconds. The persistent mpv process therefore does not need to restart between media types.
+
+`cache-pause-wait` measures the desired packet cache before starting or resuming. It does not set or guarantee an exact distance from the live edge, and mpv may resume early because of cache limits or end-of-stream conditions. The v0.4 behavior is consequently a stability-oriented approximation compatible with mpv 0.32.0.
+
 ## Persisted state
 
 Version 0.3-A stores a small, versioned JSON document under `${XDG_CONFIG_HOME}/jumatune/state.json`, or `~/.config/jumatune/state.json` when `XDG_CONFIG_HOME` is unset. Missing fields receive defaults of volume 100 and speed 1.00.
 
 State writes use a temporary file in the same directory followed by an atomic replace. Invalid JSON or unsupported values produce a controlled error instead of silently replacing user data. Direct temporary `googlevideo.com` URLs are not saved; the original URL supplied to `play` is retained after mpv accepts the playback command.
+
+Version 0.3-B adds optional current title and uploader fields. `PlaybackService` obtains them from `YouTubeResolver` and persists them after mpv accepts playback. This lets separate CLI and tray processes share display metadata without coupling either the resolver or state store to GTK.
+
+Version 0.4 also persists the current original URL for favorite eligibility. Preference fields record whether they were explicitly saved, allowing `config.json` defaults to apply when no remembered value exists. If `remember_volume` or `remember_speed` is false, changes affect the current mpv process but do not overwrite the previous state value; startup uses the configured default until remembering is enabled again.
+
+## Configuration and library storage
+
+Version 0.4 uses these independent files under `${XDG_CONFIG_HOME}/jumatune`, falling back to `~/.config/jumatune`:
+
+* `config.json`: optional user choices such as history size, defaults, remember flags, and live buffering.
+* `state.json`: dynamic last/current media metadata and remembered playback preferences.
+* `favorites.json`: versioned favorite items containing original URL, title, and uploader.
+* `history.json`: versioned MRU history containing original URL, title, and uploader.
+
+`ConfigStore`, `FavoritesStore`, and `HistoryStore` validate known data, tolerate unknown fields, create directories automatically, and replace files atomically. `LibraryService` owns favorite deduplication and history MRU/limit rules. `PlaybackService` records history only after mpv accepts playback, reusing metadata from the single resolver call. No store accepts temporary Googlevideo URLs.
+
+## Linux tray integration
+
+Version 0.3.0 uses GTK 3 through PyGObject and prefers the `AyatanaAppIndicator3` introspection namespace, falling back to `AppIndicator3`. These native bindings are system dependencies rather than Python package dependencies. On Ubuntu they are provided by `python3-gi`, `gir1.2-gtk-3.0`, and `gir1.2-ayatanaappindicator3-0.1`. GNOME sessions need an indicator host such as Ubuntu's `gnome-shell-extension-appindicator`.
+
+`TrayController` contains toolkit-independent menu decisions and action handling. `GtkTrayApplication` renders the AppIndicator menu and native dialogs. The GTK bindings are imported only when `jumatune tray` runs, so headless CLI commands retain their existing behavior.
+
+The menu refreshes after its own actions, when shown, and every ten seconds. YouTube resolution and replay run outside the GTK main thread. Errors from user-initiated tray actions are shown in GTK dialogs.
 
 ## Reconnection
 
@@ -224,6 +265,20 @@ This milestone does not add playlists, persistence, a tray interface, MPRIS, aut
 
 Version 0.3-A adds the player and application state needed before tray work: fixed playback-speed choices, persistent volume and speed preferences, replay of the last original URL, and initial buffering settings supported by mpv 0.32.0.
 
-`PlaybackService` coordinates original URL resolution, playback, and persistence. `StateStore` owns JSON storage, while `MpvController` remains responsible only for mpv process and IPC control. The public project version remains 0.2.0 until the broader version 0.3 work is complete.
+`PlaybackService` coordinates original URL resolution, playback, and persistence. `StateStore` owns JSON storage, while `MpvController` remains responsible only for mpv process and IPC control.
 
 This milestone does not implement the system tray or any graphical integration.
+
+## Version 0.3-B and public version 0.3.0
+
+Version 0.3-B completes the basic version 0.3 desktop experience with a minimal Ubuntu-focused AppIndicator menu. The `jumatune tray` command ensures mpv is available, restores preferences, starts the indicator, and remains active until the user exits.
+
+The tray delegates playback workflows to `PlaybackService` and direct pause/resume/stop/status operations to `MpvController`. `TrayController` reads display preferences through `StateStore`; the GTK adapter itself does not execute yt-dlp or access files. The included `packaging/jumatune.desktop` is a development template only and is never copied into the user's profile automatically.
+
+Version 0.3.0 does not include playlists, favorites, MPRIS, multimedia keys, notifications, reconnection, packaging, or autostart.
+
+## Version 0.4.0
+
+Version 0.4.0 adds optional JSON configuration, favorites, recent history, and live-specific cache adjustment. The tray remains a GTK/AppIndicator adapter: menu actions call `PlaybackService` and `LibraryService`, while file access stays outside GTK. Selecting a favorite or recent item enters the normal playback flow and is recorded as the new most-recent item only after successful playback.
+
+This version does not add playlists, a queue, repeat/shuffle, MPRIS, multimedia keys, automatic reconnection, autostart, packaging, cloud synchronization, or a graphical configuration editor.

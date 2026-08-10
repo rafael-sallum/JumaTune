@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import Mock
 
 from jumatune.application import NoLastUrlError, PlaybackService
+from jumatune.config import ApplicationConfig
 from jumatune.player import MpvCommandError
 from jumatune.resolver import ResolvedMedia
 from jumatune.state import ApplicationState
@@ -29,12 +30,35 @@ class PlaybackServiceTests(unittest.TestCase):
         self.controller.set_volume.assert_called_once_with(32.0)
         self.controller.set_speed.assert_called_once_with(1.25)
 
+    def test_ensure_started_reuses_running_mpv_and_restores_preferences(self):
+        self.state_store.load.return_value = ApplicationState(
+            volume=42.0, speed=0.75
+        )
+        self.controller.is_running.return_value = True
+
+        started = self.service.ensure_started()
+
+        self.assertFalse(started)
+        self.controller.start.assert_not_called()
+        self.controller.set_volume.assert_called_once_with(42.0)
+        self.controller.set_speed.assert_called_once_with(0.75)
+
+    def test_ensure_started_starts_missing_mpv_and_restores_preferences(self):
+        self.controller.is_running.return_value = False
+
+        started = self.service.ensure_started()
+
+        self.assertTrue(started)
+        self.controller.start.assert_called_once_with()
+        self.controller.set_volume.assert_called_once_with(100.0)
+        self.controller.set_speed.assert_called_once_with(1.0)
+
     def test_play_persists_original_youtube_url_after_resolved_url_plays(self):
         original_url = "https://www.youtube.com/watch?v=abc"
         self.resolver.resolve.return_value = ResolvedMedia(
             stream_url="https://rr.example.googlevideo.com/audio",
             title="Example",
-            uploader=None,
+            uploader="Channel",
             thumbnail=None,
             is_live=False,
             original_url=original_url,
@@ -47,15 +71,41 @@ class PlaybackServiceTests(unittest.TestCase):
         )
         saved_state = self.state_store.save.call_args.args[0]
         self.assertEqual(saved_state.last_url, original_url)
+        self.assertEqual(saved_state.current_title, "Example")
+        self.assertEqual(saved_state.current_uploader, "Channel")
+
+    def test_direct_media_replaces_display_metadata_without_resolution(self):
+        direct_url = "https://media.example/audio"
+        self.state_store.load.return_value = ApplicationState(
+            last_url="https://youtu.be/previous",
+            current_title="Previous",
+            current_uploader="Channel",
+        )
+
+        self.service.play(direct_url)
+
+        self.resolver.resolve.assert_not_called()
+        saved_state = self.state_store.save.call_args.args[0]
+        self.assertEqual(saved_state.last_url, direct_url)
+        self.assertIsNone(saved_state.current_title)
+        self.assertIsNone(saved_state.current_uploader)
 
     def test_play_does_not_persist_direct_googlevideo_url(self):
         temporary_url = "https://rr1.googlevideo.com/videoplayback?expire=123"
+        self.state_store.load.return_value = ApplicationState(
+            last_url="https://youtu.be/previous",
+            current_title="Previous",
+            current_uploader="Channel",
+        )
 
         self.service.play(temporary_url)
 
         self.controller.play.assert_called_once_with(temporary_url)
-        self.state_store.load.assert_not_called()
-        self.state_store.save.assert_not_called()
+        saved_state = self.state_store.save.call_args.args[0]
+        self.assertEqual(saved_state.last_url, "https://youtu.be/previous")
+        self.assertNotEqual(saved_state.last_url, temporary_url)
+        self.assertIsNone(saved_state.current_title)
+        self.assertIsNone(saved_state.current_uploader)
 
     def test_failed_playback_does_not_persist_url(self):
         self.controller.play.side_effect = MpvCommandError(["loadfile"], "error")
@@ -103,6 +153,87 @@ class PlaybackServiceTests(unittest.TestCase):
         self.assertEqual(saved_state.speed, 1.5)
 
 
+class ConfiguredPlaybackServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.controller = Mock()
+        self.resolver = Mock()
+        self.state_store = Mock()
+        self.state_store.load.return_value = ApplicationState()
+        self.config_store = Mock()
+        self.config_store.load.return_value = ApplicationConfig()
+        self.library = Mock()
+        self.service = PlaybackService(
+            self.controller,
+            self.resolver,
+            self.state_store,
+            self.config_store,
+            self.library,
+        )
+
+    def test_config_defaults_apply_when_state_has_no_remembered_values(self):
+        self.config_store.load.return_value = ApplicationConfig(
+            default_volume=60.0, default_speed=1.25
+        )
+        self.controller.start.return_value = 1
+        self.service.start()
+        self.controller.set_volume.assert_called_once_with(60.0)
+        self.controller.set_speed.assert_called_once_with(1.25)
+
+    def test_remembered_state_has_precedence_over_config(self):
+        self.state_store.load.return_value = ApplicationState(
+            volume=30.0, speed=0.75, volume_persisted=True, speed_persisted=True
+        )
+        self.config_store.load.return_value = ApplicationConfig(
+            default_volume=60.0, default_speed=1.25
+        )
+        self.service.ensure_started()
+        self.controller.set_volume.assert_called_once_with(30.0)
+        self.controller.set_speed.assert_called_once_with(0.75)
+
+    def test_disabled_remember_flags_do_not_overwrite_state(self):
+        self.config_store.load.return_value = ApplicationConfig(
+            remember_volume=False, remember_speed=False
+        )
+        self.service.set_volume(40.0)
+        self.service.set_speed(1.5)
+        self.state_store.save.assert_not_called()
+
+    def test_successful_play_records_original_metadata_once(self):
+        url = "https://youtu.be/live"
+        self.resolver.resolve.return_value = ResolvedMedia(
+            "https://rr.googlevideo.com/audio", "Live", "Channel", None, True, url
+        )
+        self.service.play(url)
+        self.library.record_play.assert_called_once_with(url, "Live", "Channel")
+
+    def test_failed_play_does_not_record_history(self):
+        self.controller.play.side_effect = MpvCommandError(["loadfile"], "error")
+        with self.assertRaises(MpvCommandError):
+            self.service.play("https://example/audio")
+        self.library.record_play.assert_not_called()
+
+    def test_live_uses_configured_runtime_buffer(self):
+        url = "https://youtu.be/live"
+        self.config_store.load.return_value = ApplicationConfig(live_buffer_seconds=7)
+        self.resolver.resolve.return_value = ResolvedMedia(
+            "https://stream", None, None, None, True, url
+        )
+        self.service.play(url)
+        self.controller.configure_buffering.assert_called_once_with(7.0, 15.0)
+
+    def test_recorded_unknown_and_direct_media_use_general_buffer(self):
+        for is_live in (False, None):
+            self.controller.reset_mock()
+            url = "https://youtu.be/item"
+            self.resolver.resolve.return_value = ResolvedMedia(
+                "https://stream", None, None, None, is_live, url
+            )
+            self.service.play(url)
+            self.controller.configure_buffering.assert_called_once_with(3.0, 15.0)
+        self.controller.reset_mock()
+        self.service.play("https://example/audio")
+        self.controller.configure_buffering.assert_called_once_with(3.0, 15.0)
+
+
 if __name__ == "__main__":
     unittest.main()
-

@@ -1,6 +1,18 @@
 """JumaTune playback core."""
 
-from .application import NoLastUrlError, PlaybackService, PlaybackServiceError
+from .application import (
+    NoLastUrlError,
+    PlaybackPreferences,
+    PlaybackService,
+    PlaybackServiceError,
+)
+from .config import (
+    ApplicationConfig,
+    ConfigStore,
+    ConfigStoreError,
+    InvalidConfigError,
+    default_config_path,
+)
 from .constants import ALLOWED_SPEEDS, DEFAULT_SPEED, DEFAULT_VOLUME
 from .player import (
     MpvAlreadyRunningError,
@@ -24,6 +36,17 @@ from .resolver import (
     YtDlpNotFoundError,
     is_youtube_url,
 )
+from .library import (
+    FavoriteItem,
+    FavoritesStore,
+    HistoryItem,
+    HistoryStore,
+    InvalidLibraryError,
+    LibraryService,
+    LibraryStoreError,
+    default_favorites_path,
+    default_history_path,
+)
 from .state import (
     ApplicationState,
     InvalidStateError,
@@ -31,6 +54,12 @@ from .state import (
     StateStoreError,
     StateWriteError,
     default_state_path,
+)
+from .tray import (
+    TrayActionError,
+    TrayController,
+    TrayDependencyError,
+    TrayViewState,
 )
 
 __all__ = [
@@ -53,15 +82,34 @@ __all__ = [
     "YtDlpNotFoundError",
     "is_youtube_url",
     "ALLOWED_SPEEDS",
+    "ApplicationConfig",
     "ApplicationState",
     "DEFAULT_SPEED",
     "DEFAULT_VOLUME",
     "InvalidStateError",
+    "ConfigStore",
+    "ConfigStoreError",
+    "InvalidConfigError",
+    "FavoriteItem",
+    "FavoritesStore",
+    "HistoryItem",
+    "HistoryStore",
+    "InvalidLibraryError",
+    "LibraryService",
+    "LibraryStoreError",
     "NoLastUrlError",
     "PlaybackService",
+    "PlaybackPreferences",
     "PlaybackServiceError",
     "StateStore",
     "StateStoreError",
     "StateWriteError",
     "default_state_path",
+    "default_config_path",
+    "default_favorites_path",
+    "default_history_path",
+    "TrayActionError",
+    "TrayController",
+    "TrayDependencyError",
+    "TrayViewState",
 ]

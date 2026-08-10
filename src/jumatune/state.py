@@ -4,7 +4,7 @@ import json
 import math
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
@@ -33,6 +33,11 @@ class ApplicationState:
     last_url: Optional[str] = None
     volume: float = DEFAULT_VOLUME
     speed: float = DEFAULT_SPEED
+    current_url: Optional[str] = None
+    current_title: Optional[str] = None
+    current_uploader: Optional[str] = None
+    volume_persisted: bool = field(default=False, compare=False, repr=False)
+    speed_persisted: bool = field(default=False, compare=False, repr=False)
 
 
 def default_state_path() -> Path:
@@ -75,20 +80,29 @@ class StateStore:
     def save(self, state: ApplicationState) -> None:
         """Save state with a same-directory temporary file and atomic replace."""
 
-        validated_state = self._decode(
-            {
+        raw_state = {
                 "version": STATE_FORMAT_VERSION,
                 "last_url": state.last_url,
-                "volume": state.volume,
-                "speed": state.speed,
+                "current_url": state.current_url,
+                "current_title": state.current_title,
+                "current_uploader": state.current_uploader,
             }
-        )
+        if state.volume_persisted or state.volume != DEFAULT_VOLUME:
+            raw_state["volume"] = state.volume
+        if state.speed_persisted or state.speed != DEFAULT_SPEED:
+            raw_state["speed"] = state.speed
+        validated_state = self._decode(raw_state)
         payload = {
             "version": STATE_FORMAT_VERSION,
             "last_url": validated_state.last_url,
-            "volume": validated_state.volume,
-            "speed": validated_state.speed,
+            "current_url": validated_state.current_url,
+            "current_title": validated_state.current_title,
+            "current_uploader": validated_state.current_uploader,
         }
+        if validated_state.volume_persisted:
+            payload["volume"] = validated_state.volume
+        if validated_state.speed_persisted:
+            payload["speed"] = validated_state.speed
 
         temporary_path = None
         try:
@@ -133,27 +147,56 @@ class StateStore:
             )
 
         last_url = payload.get("last_url")
-        if last_url is not None and not isinstance(last_url, str):
-            raise InvalidStateError(
-                "application state last_url must be a string or null"
-            )
+        self._validate_optional_string(last_url, "last_url")
 
-        volume = self._number(payload, "volume", DEFAULT_VOLUME)
+        current_title = payload.get("current_title")
+        self._validate_optional_string(current_title, "current_title")
+
+        current_uploader = payload.get("current_uploader")
+        self._validate_optional_string(current_uploader, "current_uploader")
+
+        current_url = payload.get("current_url")
+        self._validate_optional_string(current_url, "current_url")
+
+        volume_persisted = "volume" in payload and payload.get("volume") is not None
+        volume = self._optional_number(payload, "volume")
+        if volume is None:
+            volume = DEFAULT_VOLUME
         if not 0 <= volume <= 100:
             raise InvalidStateError(
                 "application state volume must be between 0 and 100"
             )
 
-        speed = self._number(payload, "speed", DEFAULT_SPEED)
+        speed_persisted = "speed" in payload and payload.get("speed") is not None
+        speed = self._optional_number(payload, "speed")
+        if speed is None:
+            speed = DEFAULT_SPEED
         if speed not in ALLOWED_SPEEDS:
             raise InvalidStateError("application state contains an unsupported speed")
 
-        return ApplicationState(last_url=last_url, volume=volume, speed=speed)
+        return ApplicationState(
+            last_url=last_url,
+            volume=volume,
+            speed=speed,
+            current_url=current_url,
+            current_title=current_title,
+            current_uploader=current_uploader,
+            volume_persisted=volume_persisted,
+            speed_persisted=speed_persisted,
+        )
 
-    def _number(
-        self, payload: Mapping[str, Any], key: str, default: float
-    ) -> float:
-        value = payload.get(key, default)
+    def _validate_optional_string(self, value: Any, key: str) -> None:
+        if value is not None and not isinstance(value, str):
+            raise InvalidStateError(
+                "application state {} must be a string or null".format(key)
+            )
+
+    def _optional_number(
+        self, payload: Mapping[str, Any], key: str
+    ) -> Optional[float]:
+        value = payload.get(key)
+        if value is None:
+            return None
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise InvalidStateError(
                 "application state {} must be a number".format(key)

@@ -32,7 +32,11 @@ class StateStoreTests(unittest.TestCase):
             )
             store = StateStore(state_path)
             expected_state = ApplicationState(
-                last_url="https://youtu.be/abc", volume=30.0, speed=1.25
+                last_url="https://youtu.be/abc",
+                volume=30.0,
+                speed=1.25,
+                current_title="Example",
+                current_uploader="Channel",
             )
 
             store.save(expected_state)
