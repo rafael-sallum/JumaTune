@@ -1,5 +1,7 @@
 """JumaTune playback core."""
 
+from .application import NoLastUrlError, PlaybackService, PlaybackServiceError
+from .constants import ALLOWED_SPEEDS, DEFAULT_SPEED, DEFAULT_VOLUME
 from .player import (
     MpvAlreadyRunningError,
     MpvCommandError,
@@ -22,6 +24,14 @@ from .resolver import (
     YtDlpNotFoundError,
     is_youtube_url,
 )
+from .state import (
+    ApplicationState,
+    InvalidStateError,
+    StateStore,
+    StateStoreError,
+    StateWriteError,
+    default_state_path,
+)
 
 __all__ = [
     "MpvAlreadyRunningError",
@@ -42,4 +52,16 @@ __all__ = [
     "YouTubeResolver",
     "YtDlpNotFoundError",
     "is_youtube_url",
+    "ALLOWED_SPEEDS",
+    "ApplicationState",
+    "DEFAULT_SPEED",
+    "DEFAULT_VOLUME",
+    "InvalidStateError",
+    "NoLastUrlError",
+    "PlaybackService",
+    "PlaybackServiceError",
+    "StateStore",
+    "StateStoreError",
+    "StateWriteError",
+    "default_state_path",
 ]

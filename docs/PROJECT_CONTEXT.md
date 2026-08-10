@@ -126,9 +126,17 @@ Native yt-dlp integration was added in version 0.2. It runs the system executabl
 * Read title, channel/uploader, thumbnail, live status, and original URL when available.
 * Preserve direct media URL playback without invoking yt-dlp.
 
+### Version 0.3-A (internal milestone)
+
+* Control playback speed with the fixed values 0.50, 0.75, 1.00, 1.25, 1.50, 1.75, and 2.00.
+* Persist the preferred volume, preferred speed, and last original media URL.
+* Replay the last saved URL through the same resolution and playback workflow.
+* Restore volume and speed when starting the persistent mpv process.
+* Improve initial network buffering while remaining compatible with mpv 0.32.0.
+* Prepare reusable state and service layers for a future tray interface without implementing that interface.
+
 ### Later versions
 
-* Remember the last URL.
 * Display a tray icon.
 * Ask for a YouTube URL.
 * Show the current title.
@@ -138,7 +146,6 @@ Native yt-dlp integration was added in version 0.2. It runs the system executabl
 * Previous and next track.
 * Shuffle and repeat.
 * Automatic live-stream reconnection.
-* Better buffering behavior.
 * MPRIS integration.
 * Multimedia keyboard controls.
 * Notifications with thumbnail.
@@ -150,18 +157,25 @@ Native yt-dlp integration was added in version 0.2. It runs the system executabl
 
 The current prototype may briefly stutter when starting a live stream because playback begins before enough content is buffered.
 
-A future implementation should evaluate mpv options such as:
+The internal v0.3-A milestone enables this mpv 0.32.0-compatible subset:
 
 ```text
 --cache=yes
 --cache-pause=yes
 --cache-pause-initial=yes
---demuxer-readahead-secs=15
+--cache-pause-wait=3
+--cache-secs=15
 ```
 
-The preferred behavior for audio is to wait briefly before starting rather than starting immediately and stuttering.
+These options were confirmed both in the installed mpv 0.32.0 `--list-options` output and in the official documentation for that release. Initial playback waits for a small packet buffer, and later underruns also wait for three seconds of buffered media when possible.
 
-Buffering improvements are not part of the first core milestone.
+`--demuxer-readahead-secs` is not set because `--cache-secs` overrides it while the cache is active. Buffer limits can still cause mpv to resume earlier, and buffering behavior varies by stream.
+
+## Persisted state
+
+Version 0.3-A stores a small, versioned JSON document under `${XDG_CONFIG_HOME}/jumatune/state.json`, or `~/.config/jumatune/state.json` when `XDG_CONFIG_HOME` is unset. Missing fields receive defaults of volume 100 and speed 1.00.
+
+State writes use a temporary file in the same directory followed by an atomic replace. Invalid JSON or unsupported values produce a controlled error instead of silently replacing user data. Direct temporary `googlevideo.com` URLs are not saved; the original URL supplied to `play` is retained after mpv accepts the playback command.
 
 ## Reconnection
 
@@ -205,3 +219,11 @@ The goal is to prove that Python can reliably control a persistent mpv process t
 Version 0.2 adds native resolution of individual YouTube video and live-stream URLs. The CLI resolves recognized YouTube hosts through `yt-dlp` and sends the resulting direct stream URL to the existing `MpvController`. Direct media URLs continue to bypass the resolver.
 
 This milestone does not add playlists, persistence, a tray interface, MPRIS, automatic reconnection, a graphical interface, or advanced buffering.
+
+## Version 0.3-A internal milestone
+
+Version 0.3-A adds the player and application state needed before tray work: fixed playback-speed choices, persistent volume and speed preferences, replay of the last original URL, and initial buffering settings supported by mpv 0.32.0.
+
+`PlaybackService` coordinates original URL resolution, playback, and persistence. `StateStore` owns JSON storage, while `MpvController` remains responsible only for mpv process and IPC control. The public project version remains 0.2.0 until the broader version 0.3 work is complete.
+
+This milestone does not implement the system tray or any graphical integration.

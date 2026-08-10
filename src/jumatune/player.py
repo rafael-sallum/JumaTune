@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
+from .constants import ALLOWED_SPEEDS
+
 
 class MpvError(RuntimeError):
     """Base class for mpv control failures."""
@@ -57,6 +59,7 @@ class PlaybackStatus:
     media_title: Optional[str] = None
     position: Optional[float] = None
     duration: Optional[float] = None
+    speed: Optional[float] = None
 
 
 ProcessFactory = Callable[..., subprocess.Popen]
@@ -111,6 +114,11 @@ class MpvController:
             "--no-video",
             "--idle=yes",
             "--no-terminal",
+            "--cache=yes",
+            "--cache-pause=yes",
+            "--cache-pause-initial=yes",
+            "--cache-pause-wait=3",
+            "--cache-secs=15",
             "--input-ipc-server={}".format(self.socket_path),
         ]
         try:
@@ -217,6 +225,14 @@ class MpvController:
             raise ValueError("volume must be between 0 and 100")
         self.send_command(["set_property", "volume", value])
 
+    def set_speed(self, value: float) -> None:
+        """Set playback speed to one of JumaTune's supported values."""
+
+        if isinstance(value, bool) or value not in ALLOWED_SPEEDS:
+            allowed_values = ", ".join("{:.2f}".format(item) for item in ALLOWED_SPEEDS)
+            raise ValueError("speed must be one of: {}".format(allowed_values))
+        self.send_command(["set_property", "speed", value])
+
     def get_status(self) -> PlaybackStatus:
         """Read a compact snapshot of player and current-media state."""
 
@@ -228,6 +244,7 @@ class MpvController:
             paused=self._get_optional_property("pause"),
             idle=self._get_optional_property("idle-active"),
             volume=self._get_optional_property("volume"),
+            speed=self._get_optional_property("speed"),
             media_url=self._get_optional_property("path"),
             media_title=self._get_optional_property("media-title"),
             position=self._get_optional_property("time-pos"),

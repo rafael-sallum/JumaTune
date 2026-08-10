@@ -7,11 +7,16 @@ from unittest.mock import Mock
 from jumatune.cli import main
 from jumatune.player import MpvNotRunningError, PlaybackStatus
 from jumatune.resolver import MediaExtractionError, ResolvedMedia
+from jumatune.state import ApplicationState
 
 
 class CliTests(unittest.TestCase):
-    def run_cli(self, arguments, controller, resolver=None):
-        resolver = resolver or Mock()
+    def run_cli(self, arguments, controller, resolver=None, state_store=None):
+        if resolver is None:
+            resolver = Mock()
+        if state_store is None:
+            state_store = Mock()
+            state_store.load.return_value = ApplicationState()
         stdout = io.StringIO()
         stderr = io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
@@ -19,6 +24,7 @@ class CliTests(unittest.TestCase):
                 arguments,
                 controller_factory=lambda: controller,
                 resolver_factory=lambda: resolver,
+                state_store_factory=lambda: state_store,
             )
         return exit_code, stdout.getvalue(), stderr.getvalue()
 
@@ -31,6 +37,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         self.assertIn("1234", stdout)
         self.assertEqual(stderr, "")
+        controller.set_volume.assert_called_once_with(100.0)
+        controller.set_speed.assert_called_once_with(1.0)
 
     def test_play_passes_url_to_controller(self):
         controller = Mock()
@@ -89,10 +97,55 @@ class CliTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         controller.set_volume.assert_called_once_with(27.5)
 
+    def test_speed_passes_supported_value_to_controller(self):
+        controller = Mock()
+
+        exit_code, _, stderr = self.run_cli(["speed", "1.25"], controller)
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(stderr, "")
+        controller.set_speed.assert_called_once_with(1.25)
+
+    def test_speed_reports_unsupported_value(self):
+        controller = Mock()
+        controller.set_speed.side_effect = ValueError(
+            "speed must be one of: 0.50, 0.75, 1.00, 1.25, 1.50, 1.75, 2.00"
+        )
+
+        exit_code, stdout, stderr = self.run_cli(["speed", "1.1"], controller)
+
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("speed must be one of", stderr)
+
+    def test_replay_plays_saved_direct_url(self):
+        controller = Mock()
+        state_store = Mock()
+        state_store.load.return_value = ApplicationState(
+            last_url="https://media.example/audio"
+        )
+
+        exit_code, _, stderr = self.run_cli(
+            ["replay"], controller, state_store=state_store
+        )
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(stderr, "")
+        controller.play.assert_called_once_with("https://media.example/audio")
+
+    def test_replay_without_saved_url_reports_error(self):
+        controller = Mock()
+
+        exit_code, stdout, stderr = self.run_cli(["replay"], controller)
+
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("no previously played URL", stderr)
+
     def test_status_is_json(self):
         controller = Mock()
         controller.get_status.return_value = PlaybackStatus(
-            running=True, paused=False, volume=40.0
+            running=True, paused=False, volume=40.0, speed=1.25
         )
 
         exit_code, stdout, _ = self.run_cli(["status"], controller)
@@ -102,6 +155,7 @@ class CliTests(unittest.TestCase):
         self.assertTrue(payload["running"])
         self.assertFalse(payload["paused"])
         self.assertEqual(payload["volume"], 40.0)
+        self.assertEqual(payload["speed"], 1.25)
 
     def test_controller_error_is_clear_and_returns_failure(self):
         controller = Mock()

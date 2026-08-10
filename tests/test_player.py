@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, call
 
+from jumatune.constants import ALLOWED_SPEEDS
 from jumatune.player import (
     MpvCommandError,
     MpvController,
@@ -112,6 +113,7 @@ class MpvControllerCommandTests(unittest.TestCase):
         controller.resume()
         controller.stop()
         controller.set_volume(35)
+        controller.set_speed(1.25)
         controller.shutdown()
 
         self.assertEqual(
@@ -122,6 +124,7 @@ class MpvControllerCommandTests(unittest.TestCase):
                 call(["set_property", "pause", False]),
                 call(["stop"]),
                 call(["set_property", "volume", 35]),
+                call(["set_property", "speed", 1.25]),
                 call(["quit"]),
             ],
         )
@@ -131,6 +134,30 @@ class MpvControllerCommandTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             controller.set_volume(101)
+
+    def test_all_supported_speed_values_are_accepted(self):
+        controller = MpvController()
+        controller.send_command = Mock()
+
+        for speed in ALLOWED_SPEEDS:
+            controller.set_speed(speed)
+
+        self.assertEqual(
+            controller.send_command.call_args_list,
+            [call(["set_property", "speed", speed]) for speed in ALLOWED_SPEEDS],
+        )
+
+    def test_unsupported_speed_value_is_rejected(self):
+        controller = MpvController()
+        controller.send_command = Mock()
+
+        for speed in (0.49, 1.1, 2.01, True):
+            with self.subTest(speed=speed):
+                with self.assertRaises(ValueError) as context:
+                    controller.set_speed(speed)
+                self.assertIn("0.50", str(context.exception))
+                self.assertIn("2.00", str(context.exception))
+        controller.send_command.assert_not_called()
 
     def test_status_reports_not_running_without_querying_properties(self):
         controller = MpvController()
@@ -151,6 +178,7 @@ class MpvControllerCommandTests(unittest.TestCase):
                 "pause": False,
                 "idle-active": False,
                 "volume": 55.0,
+                "speed": 1.25,
                 "path": "https://media.example/audio",
                 "media-title": "Example",
                 "time-pos": 12.5,
@@ -167,6 +195,7 @@ class MpvControllerCommandTests(unittest.TestCase):
         self.assertTrue(status.running)
         self.assertFalse(status.paused)
         self.assertEqual(status.volume, 55.0)
+        self.assertEqual(status.speed, 1.25)
         self.assertEqual(status.media_title, "Example")
         self.assertIsNone(status.duration)
 
@@ -190,6 +219,11 @@ class MpvControllerStartTests(unittest.TestCase):
         self.assertEqual(command[0], "mpv")
         self.assertIn("--idle=yes", command)
         self.assertIn("--no-video", command)
+        self.assertIn("--cache=yes", command)
+        self.assertIn("--cache-pause=yes", command)
+        self.assertIn("--cache-pause-initial=yes", command)
+        self.assertIn("--cache-pause-wait=3", command)
+        self.assertIn("--cache-secs=15", command)
         self.assertTrue(
             any(option.startswith("--input-ipc-server=") for option in command)
         )
@@ -223,4 +257,3 @@ class MpvControllerStartTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
