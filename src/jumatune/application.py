@@ -33,6 +33,28 @@ class PlaybackPreferences:
     speed: float
 
 
+@dataclass(frozen=True)
+class ApplicationPlaybackStatus:
+    """User-facing status without exposing temporary resolved stream URLs."""
+
+    running: bool
+    paused: Optional[bool] = None
+    idle: Optional[bool] = None
+    url: Optional[str] = None
+    title: Optional[str] = None
+    uploader: Optional[str] = None
+    is_live: Optional[bool] = None
+    position: Optional[float] = None
+    duration: Optional[float] = None
+    volume: Optional[float] = None
+    speed: Optional[float] = None
+    cache_pause_wait: Optional[float] = None
+    cache_seconds: Optional[float] = None
+    cache_duration: Optional[float] = None
+    paused_for_cache: Optional[bool] = None
+    cache_buffering_state: Optional[float] = None
+
+
 class PlaybackService:
     """Run stateful playback workflows without putting rules in CLI or tray."""
 
@@ -69,6 +91,43 @@ class PlaybackService:
 
     def preferences(self) -> PlaybackPreferences:
         return self._effective_preferences(self.state_store.load(), self._load_config())
+
+    def status(self) -> ApplicationPlaybackStatus:
+        """Combine mpv diagnostics with safe original media metadata."""
+
+        player_status = self.controller.get_status()
+        state = self.state_store.load()
+        active = player_status.running and player_status.idle is not True
+        fallback_url = player_status.media_url or ""
+        safe_fallback_url = (
+            fallback_url
+            if active and not is_temporary_googlevideo_url(fallback_url)
+            else None
+        )
+        fallback_title = player_status.media_title or ""
+        safe_fallback_title = (
+            fallback_title
+            if active and not is_temporary_googlevideo_url(fallback_title)
+            else None
+        )
+        return ApplicationPlaybackStatus(
+            running=player_status.running,
+            paused=player_status.paused,
+            idle=player_status.idle,
+            url=(state.current_url if active else None) or safe_fallback_url,
+            title=(state.current_title if active else None) or safe_fallback_title,
+            uploader=state.current_uploader if active else None,
+            is_live=state.current_is_live if active else None,
+            position=player_status.position,
+            duration=player_status.duration,
+            volume=player_status.volume,
+            speed=player_status.speed,
+            cache_pause_wait=player_status.cache_pause_wait,
+            cache_seconds=player_status.cache_seconds,
+            cache_duration=player_status.cache_duration,
+            paused_for_cache=player_status.paused_for_cache,
+            cache_buffering_state=player_status.cache_buffering_state,
+        )
 
     def _apply_preferences(
         self, state: ApplicationState, config: ApplicationConfig
@@ -131,7 +190,10 @@ class PlaybackService:
 
         config = self._load_config()
         self._configure_buffering(resolved_media, config)
-        self.controller.play(media_url)
+        if resolved_media is not None and resolved_media.is_live is True and resolved_media.is_hls:
+            self.controller.play(media_url, config.live_start_segments)
+        else:
+            self.controller.play(media_url)
 
         temporary_url = is_temporary_googlevideo_url(original_url)
         title = resolved_media.title if resolved_media else None
@@ -145,6 +207,7 @@ class PlaybackService:
                 current_url=None if temporary_url else original_url,
                 current_title=title,
                 current_uploader=uploader,
+                current_is_live=(resolved_media.is_live if resolved_media else None),
             )
         )
 
@@ -154,8 +217,8 @@ class PlaybackService:
         config: ApplicationConfig,
     ) -> None:
         if resolved_media is not None and resolved_media.is_live is True:
-            pause_wait = config.live_buffer_seconds
-            cache_seconds = max(DEFAULT_CACHE_SECONDS, config.live_buffer_seconds)
+            pause_wait = config.live_resume_buffer_seconds
+            cache_seconds = config.live_cache_seconds
         else:
             pause_wait = DEFAULT_CACHE_PAUSE_WAIT
             cache_seconds = DEFAULT_CACHE_SECONDS
@@ -166,6 +229,7 @@ class PlaybackService:
 
 
 __all__ = [
+    "ApplicationPlaybackStatus",
     "NoLastUrlError",
     "PlaybackPreferences",
     "PlaybackService",

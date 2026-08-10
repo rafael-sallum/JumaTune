@@ -110,7 +110,7 @@ def main(
         elif arguments.command == "speed":
             service.set_speed(arguments.value)
         elif arguments.command == "status":
-            print(json.dumps(asdict(controller.get_status()), sort_keys=True))
+            print(json.dumps(asdict(service.status()), sort_keys=True))
         elif arguments.command == "shutdown":
             controller.shutdown()
     except (

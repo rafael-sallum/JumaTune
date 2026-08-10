@@ -129,6 +129,19 @@ class MpvControllerCommandTests(unittest.TestCase):
             ],
         )
 
+    def test_hls_live_start_is_a_file_local_load_option(self):
+        controller = MpvController()
+        controller.send_command = Mock()
+        controller.play("https://stream.example/live.m3u8", hls_start_segments=5)
+        controller.send_command.assert_called_once_with(
+            [
+                "loadfile",
+                "https://stream.example/live.m3u8",
+                "replace",
+                "demuxer-lavf-o=live_start_index=-5",
+            ]
+        )
+
     def test_volume_must_be_between_zero_and_one_hundred(self):
         controller = MpvController()
 
@@ -182,6 +195,11 @@ class MpvControllerCommandTests(unittest.TestCase):
                 "path": "https://media.example/audio",
                 "media-title": "Example",
                 "time-pos": 12.5,
+                "cache-pause-wait": 3.0,
+                "cache-secs": 30.0,
+                "demuxer-cache-duration": 9.0,
+                "paused-for-cache": False,
+                "cache-buffering-state": 100.0,
             }
             property_name = command[1]
             if property_name == "duration":
@@ -198,6 +216,10 @@ class MpvControllerCommandTests(unittest.TestCase):
         self.assertEqual(status.speed, 1.25)
         self.assertEqual(status.media_title, "Example")
         self.assertIsNone(status.duration)
+        self.assertEqual(status.cache_pause_wait, 3.0)
+        self.assertEqual(status.cache_seconds, 30.0)
+        self.assertEqual(status.cache_duration, 9.0)
+        self.assertFalse(status.paused_for_cache)
 
 
 class MpvControllerStartTests(unittest.TestCase):

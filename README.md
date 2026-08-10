@@ -6,9 +6,9 @@ The project uses `yt-dlp` to resolve YouTube content and `mpv` as its playback e
 
 ## Status
 
-JumaTune is currently at version 0.4.0.
+JumaTune is currently at version 0.5.0.
 
-Version 0.1 completed the persistent mpv JSON IPC core, version 0.2 added native YouTube resolution, version 0.3 added persisted playback preferences and the GTK/AppIndicator tray, and version 0.4 adds configurable defaults, favorites, recent history, and live-specific buffering.
+Version 0.1 completed the persistent mpv JSON IPC core, version 0.2 added native YouTube resolution, version 0.3 added persisted playback preferences and the GTK/AppIndicator tray, version 0.4 added configurable defaults and the media library, and version 0.5 separates HLS live margin, cache capacity, and resume buffering while improving playback diagnostics.
 
 Available commands include:
 
@@ -62,15 +62,25 @@ jumatune/history.json    most-recent-first playback history
   "history_limit": 20,
   "default_volume": 60,
   "default_speed": 1.0,
-  "live_buffer_seconds": 5,
+  "live_start_segments": 3,
+  "live_resume_buffer_seconds": 3,
+  "live_cache_seconds": 30,
   "remember_volume": true,
   "remember_speed": true
 }
 ```
 
-`history_limit` accepts 1–100, volume 0–100, live buffering 1–30 seconds, and speed one of 0.50, 0.75, 1.00, 1.25, 1.50, 1.75, or 2.00. The internal volume default remains 100 for backward compatibility. Run `jumatune config-path` to display the exact configuration path. Invalid known values or malformed JSON produce a controlled error.
+`history_limit` accepts 1–100, volume 0–100, `live_start_segments` 1–20, resume buffering 1–30 seconds, live cache 1–300 seconds, and speed one of 0.50, 0.75, 1.00, 1.25, 1.50, 1.75, or 2.00. The live cache must not be smaller than its resume threshold. The internal volume default remains 100 for backward compatibility. Run `jumatune config-path` to display the exact configuration path. Invalid known values or malformed JSON produce a controlled error.
 
-For a detected YouTube live stream, `live_buffer_seconds` changes mpv's runtime `cache-pause-wait` and ensures `cache-secs` is at least that large. Recorded videos, direct URLs, and unknown live status use the general 3-second/15-second cache settings. On mpv 0.32 this is a packet-cache startup threshold, not a precise guarantee that playback remains exactly N seconds behind the live edge.
+The live settings have distinct meanings:
+
+* `live_start_segments` asks FFmpeg's HLS demuxer to begin that many segments from the end of the available playlist. It applies only when `yt-dlp` identifies both a live and an HLS protocol. Segment durations vary, so this is deliberately not expressed as seconds and does not guarantee an exact live-edge delay.
+* `live_resume_buffer_seconds` maps to mpv's `cache-pause-wait`: how much packet cache is requested before starting or resuming after an underrun.
+* `live_cache_seconds` maps to `cache-secs`: the desired prefetch limit, still constrained by mpv's byte limits and the segments currently available from the server.
+
+Recorded videos, direct URLs, and unknown live status restore the general 3-second resume/15-second cache profile. A version 0.4 config containing only `live_buffer_seconds: N` remains valid and maps to resume `N`, cache `max(15, N)`, and the default three-segment HLS start.
+
+`jumatune status` reports the original URL, safe title/uploader, live indicator, playback position, and available mpv cache diagnostics. Temporary resolved `googlevideo.com` URLs are intentionally omitted. `demuxer-cache-duration` is an estimate and can be unavailable or inaccurate on some streams.
 
 ## Ubuntu tray requirements
 
@@ -81,6 +91,8 @@ sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1
 ```
 
 The legacy `gir1.2-appindicator3-0.1` namespace is supported as a fallback. Ubuntu GNOME sessions also need an indicator host, normally provided by the default `gnome-shell-extension-appindicator` package. Do not install PyGObject through pip for this project; its native bindings should come from Ubuntu. `mpv` and the `yt-dlp` executable must also be available on `PATH`.
+
+JumaTune defines Favorites, Recent, Volume, and Speed as real GTK child submenus using `set_submenu()`. Some GNOME AppIndicator hosts render exported submenus inline instead of as lateral menus. That presentation and its geometry are controlled by the shell extension; JumaTune does not attempt fragile host-specific positioning workarounds.
 
 Create the development environment with access to those system bindings:
 

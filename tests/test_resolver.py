@@ -38,6 +38,7 @@ class YouTubeResolverTests(unittest.TestCase):
             "channel": "Example channel",
             "thumbnail": "https://image.example/thumb.jpg",
             "is_live": True,
+            "protocol": "m3u8_native",
             "webpage_url": "https://www.youtube.com/watch?v=abc",
         }
         run_factory = Mock(return_value=completed_process(json.dumps(payload)))
@@ -54,8 +55,10 @@ class YouTubeResolverTests(unittest.TestCase):
                 thumbnail="https://image.example/thumb.jpg",
                 is_live=True,
                 original_url="https://www.youtube.com/watch?v=abc",
+                protocol="m3u8_native",
             ),
         )
+        self.assertTrue(result.is_hls)
         command = run_factory.call_args.args[0]
         self.assertIn("bestaudio/best", command)
         self.assertIn("--no-download", command)

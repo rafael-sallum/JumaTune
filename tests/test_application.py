@@ -1,9 +1,9 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from jumatune.application import NoLastUrlError, PlaybackService
 from jumatune.config import ApplicationConfig
-from jumatune.player import MpvCommandError
+from jumatune.player import MpvCommandError, PlaybackStatus
 from jumatune.resolver import ResolvedMedia
 from jumatune.state import ApplicationState
 
@@ -214,12 +214,29 @@ class ConfiguredPlaybackServiceTests(unittest.TestCase):
 
     def test_live_uses_configured_runtime_buffer(self):
         url = "https://youtu.be/live"
-        self.config_store.load.return_value = ApplicationConfig(live_buffer_seconds=7)
+        self.config_store.load.return_value = ApplicationConfig(
+            live_start_segments=5,
+            live_resume_buffer_seconds=2.0,
+            live_cache_seconds=40.0,
+        )
         self.resolver.resolve.return_value = ResolvedMedia(
-            "https://stream", None, None, None, True, url
+            "https://stream", None, None, None, True, url, "m3u8_native"
         )
         self.service.play(url)
-        self.controller.configure_buffering.assert_called_once_with(7.0, 15.0)
+        self.controller.configure_buffering.assert_called_once_with(2.0, 40.0)
+        self.controller.play.assert_called_once_with("https://stream", 5)
+
+    def test_non_hls_live_uses_cache_profile_without_hls_start_option(self):
+        url = "https://youtu.be/live"
+        self.config_store.load.return_value = ApplicationConfig(
+            live_resume_buffer_seconds=2.0, live_cache_seconds=40.0
+        )
+        self.resolver.resolve.return_value = ResolvedMedia(
+            "https://stream", None, None, None, True, url, "https"
+        )
+        self.service.play(url)
+        self.controller.configure_buffering.assert_called_once_with(2.0, 40.0)
+        self.controller.play.assert_called_once_with("https://stream")
 
     def test_recorded_unknown_and_direct_media_use_general_buffer(self):
         for is_live in (False, None):
@@ -233,6 +250,64 @@ class ConfiguredPlaybackServiceTests(unittest.TestCase):
         self.controller.reset_mock()
         self.service.play("https://example/audio")
         self.controller.configure_buffering.assert_called_once_with(3.0, 15.0)
+
+    def test_recorded_video_restores_normal_profile_after_live(self):
+        live_url = "https://youtu.be/live"
+        recorded_url = "https://youtu.be/recorded"
+        self.resolver.resolve.side_effect = [
+            ResolvedMedia(
+                "https://live", None, None, None, True, live_url, "m3u8_native"
+            ),
+            ResolvedMedia(
+                "https://recorded", None, None, None, False, recorded_url, "https"
+            ),
+        ]
+        self.service.play(live_url)
+        self.service.play(recorded_url)
+        self.assertEqual(
+            self.controller.configure_buffering.call_args_list,
+            [call(3.0, 30.0), call(3.0, 15.0)],
+        )
+
+    def test_status_uses_original_metadata_and_live_diagnostics(self):
+        self.state_store.load.return_value = ApplicationState(
+            current_url="https://youtu.be/live",
+            current_title="Live title",
+            current_uploader="Channel",
+            current_is_live=True,
+        )
+        self.controller.get_status.return_value = PlaybackStatus(
+            running=True,
+            idle=False,
+            paused=False,
+            media_url="https://rr.googlevideo.com/videoplayback?long=secret",
+            media_title="https://rr.googlevideo.com/videoplayback?long=secret",
+            position=48.9,
+            duration=59.9,
+            volume=60.0,
+            speed=1.0,
+            cache_pause_wait=3.0,
+            cache_seconds=30.0,
+            cache_duration=8.5,
+            paused_for_cache=False,
+            cache_buffering_state=100.0,
+        )
+        status = self.service.status()
+        self.assertEqual(status.url, "https://youtu.be/live")
+        self.assertEqual(status.title, "Live title")
+        self.assertEqual(status.uploader, "Channel")
+        self.assertTrue(status.is_live)
+        self.assertEqual(status.cache_duration, 8.5)
+        self.assertNotIn("googlevideo", repr(status))
+
+    def test_status_never_falls_back_to_temporary_googlevideo_url(self):
+        temporary = "https://rr.googlevideo.com/videoplayback?long=secret"
+        self.controller.get_status.return_value = PlaybackStatus(
+            running=True, idle=False, media_url=temporary, media_title=temporary
+        )
+        status = self.service.status()
+        self.assertIsNone(status.url)
+        self.assertIsNone(status.title)
 
 
 if __name__ == "__main__":

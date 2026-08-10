@@ -174,6 +174,38 @@ class CliTests(unittest.TestCase):
         self.assertEqual(payload["volume"], 40.0)
         self.assertEqual(payload["speed"], 1.25)
 
+    def test_status_exposes_original_live_metadata_not_googlevideo_url(self):
+        controller = Mock()
+        temporary_url = "https://rr.googlevideo.com/videoplayback?secret=long"
+        controller.get_status.return_value = PlaybackStatus(
+            running=True,
+            idle=False,
+            paused=False,
+            media_url=temporary_url,
+            media_title=temporary_url,
+            cache_pause_wait=3.0,
+            cache_seconds=30.0,
+        )
+        state_store = Mock()
+        state_store.load.return_value = ApplicationState(
+            current_url="https://youtu.be/live",
+            current_title="Live",
+            current_uploader="Channel",
+            current_is_live=True,
+        )
+        exit_code, stdout, stderr = self.run_cli(
+            ["status"], controller, state_store=state_store
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(stderr, "")
+        payload = json.loads(stdout)
+        self.assertEqual(payload["url"], "https://youtu.be/live")
+        self.assertEqual(payload["title"], "Live")
+        self.assertTrue(payload["is_live"])
+        self.assertNotIn("media_url", payload)
+        self.assertNotIn("media_title", payload)
+        self.assertNotIn("googlevideo", stdout)
+
     def test_controller_error_is_clear_and_returns_failure(self):
         controller = Mock()
         controller.pause.side_effect = MpvNotRunningError("start mpv first")

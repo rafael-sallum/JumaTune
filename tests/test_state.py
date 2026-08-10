@@ -37,6 +37,7 @@ class StateStoreTests(unittest.TestCase):
                 speed=1.25,
                 current_title="Example",
                 current_uploader="Channel",
+                current_is_live=True,
             )
 
             store.save(expected_state)
@@ -70,6 +71,13 @@ class StateStoreTests(unittest.TestCase):
             state_path = Path(temporary_directory) / "state.json"
             state_path.write_text('{"speed": 1.1}', encoding="utf-8")
 
+            with self.assertRaises(InvalidStateError):
+                StateStore(state_path).load()
+
+    def test_invalid_live_state_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            state_path = Path(temporary_directory) / "state.json"
+            state_path.write_text('{"current_is_live": "yes"}', encoding="utf-8")
             with self.assertRaises(InvalidStateError):
                 StateStore(state_path).load()
 

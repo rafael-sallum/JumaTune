@@ -154,6 +154,14 @@ Native yt-dlp integration was added in version 0.2. It runs the system executabl
 * Expose favorites and recent playback in the existing tray without duplicating media resolution.
 * Apply a configurable, more conservative cache threshold to streams identified as live by `YouTubeResolver`.
 
+### Version 0.5.0
+
+* Separate HLS start margin, cache prefetch, and underrun resume threshold.
+* Use an HLS segment offset only when `yt-dlp` confirms the selected live protocol.
+* Restore the normal cache profile after live playback.
+* Expose safe original media metadata and mpv cache diagnostics through `jumatune status`.
+* Preserve hierarchical GTK submenus and document host-controlled GNOME rendering.
+
 ### Later versions
 
 * Playlist queue.
@@ -189,6 +197,12 @@ Version 0.4 sets the mpv 0.32 properties `cache-pause-wait` and `cache-secs` thr
 
 `cache-pause-wait` measures the desired packet cache before starting or resuming. It does not set or guarantee an exact distance from the live edge, and mpv may resume early because of cache limits or end-of-stream conditions. The v0.4 behavior is consequently a stability-oriented approximation compatible with mpv 0.32.0.
 
+Version 0.5 separates these concepts. `live_resume_buffer_seconds` controls `cache-pause-wait`, while `live_cache_seconds` controls the desired `cache-secs` prefetch limit. The defaults are 3 and 30 seconds, respectively, so an underrun does not require refilling the entire larger cache before resuming. mpv can still resume before the threshold if the demuxer reaches another limit.
+
+For HLS, the FFmpeg/libavformat version used by the target mpv exposes `live_start_index`, whose negative values select a segment relative to the end of the available live playlist. JumaTune passes `live_start_index=-live_start_segments` as a file-local `loadfile` option only when `YouTubeResolver` reports both `is_live=true` and protocol `m3u8` or `m3u8_native`. The default is three segments, matching FFmpeg 4.2's own default. This is a segment margin, not an exact number of seconds; segment duration and playlist windows vary.
+
+The documented mpv `--start=-N` seek is not used. Although it is relative to a reported file end, mpv 0.32 does not provide a robust guarantee for a moving HLS/DVR window. Non-HLS live streams therefore receive only the live cache profile. Recorded videos, direct URLs, and unknown live status restore the normal 3-second resume and 15-second cache values.
+
 ## Persisted state
 
 Version 0.3-A stores a small, versioned JSON document under `${XDG_CONFIG_HOME}/jumatune/state.json`, or `~/.config/jumatune/state.json` when `XDG_CONFIG_HOME` is unset. Missing fields receive defaults of volume 100 and speed 1.00.
@@ -198,6 +212,8 @@ State writes use a temporary file in the same directory followed by an atomic re
 Version 0.3-B adds optional current title and uploader fields. `PlaybackService` obtains them from `YouTubeResolver` and persists them after mpv accepts playback. This lets separate CLI and tray processes share display metadata without coupling either the resolver or state store to GTK.
 
 Version 0.4 also persists the current original URL for favorite eligibility. Preference fields record whether they were explicitly saved, allowing `config.json` defaults to apply when no remembered value exists. If `remember_volume` or `remember_speed` is false, changes affect the current mpv process but do not overwrite the previous state value; startup uses the configured default until remembering is enabled again.
+
+Version 0.5 persists the resolver's current live indicator alongside the original URL and display metadata. `PlaybackService.status()` combines this safe state with mpv diagnostics including cache thresholds, estimated cache duration, buffering percentage, and whether playback is paused for cache. It never returns a temporary resolved Googlevideo URL through the normal CLI status.
 
 ## Configuration and library storage
 
@@ -217,6 +233,8 @@ Version 0.3.0 uses GTK 3 through PyGObject and prefers the `AyatanaAppIndicator3
 `TrayController` contains toolkit-independent menu decisions and action handling. `GtkTrayApplication` renders the AppIndicator menu and native dialogs. The GTK bindings are imported only when `jumatune tray` runs, so headless CLI commands retain their existing behavior.
 
 The menu refreshes after its own actions, when shown, and every ten seconds. YouTube resolution and replay run outside the GTK main thread. Errors from user-initiated tray actions are shown in GTK dialogs.
+
+Favorites, Recent, Volume, and Speed are attached with GTK 3 `set_submenu()`, so the application exports a stable hierarchical main menu. Ayatana/AppIndicator hosts can choose how to render that hierarchy. In particular, the GNOME Shell AppIndicator extension may expand submenus inline; the application cannot force lateral geometry through the AppIndicator protocol and intentionally avoids shell-specific hacks.
 
 ## Reconnection
 
@@ -282,3 +300,9 @@ Version 0.3.0 does not include playlists, favorites, MPRIS, multimedia keys, not
 Version 0.4.0 adds optional JSON configuration, favorites, recent history, and live-specific cache adjustment. The tray remains a GTK/AppIndicator adapter: menu actions call `PlaybackService` and `LibraryService`, while file access stays outside GTK. Selecting a favorite or recent item enters the normal playback flow and is recorded as the new most-recent item only after successful playback.
 
 This version does not add playlists, a queue, repeat/shuffle, MPRIS, multimedia keys, automatic reconnection, autostart, packaging, cloud synchronization, or a graphical configuration editor.
+
+## Version 0.5.0
+
+Version 0.5.0 stabilizes live playback without treating the rebuffer threshold as live-edge delay. New configurations use `live_start_segments`, `live_resume_buffer_seconds`, and `live_cache_seconds`. A version 0.4 `live_buffer_seconds` field remains accepted: when the new fields are absent, it maps to the old resume value and to `max(15, value)` for cache size.
+
+The normal status output now favors original URL and resolver metadata and includes useful cache diagnostics supported by mpv 0.32.0. This release does not add automatic reconnection, exact wall-clock live-edge tracking, or GNOME Shell-specific menu rendering code.

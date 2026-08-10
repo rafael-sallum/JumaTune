@@ -41,6 +41,13 @@ class ResolvedMedia:
     thumbnail: Optional[str]
     is_live: Optional[bool]
     original_url: str
+    protocol: Optional[str] = None
+
+    @property
+    def is_hls(self) -> bool:
+        """Return whether yt-dlp identified the selected stream as HLS."""
+
+        return self.protocol in ("m3u8", "m3u8_native")
 
 
 RunFactory = Callable[..., subprocess.CompletedProcess]
@@ -196,6 +203,7 @@ class YouTubeResolver:
             original_url=self._optional_string(payload, "webpage_url")
             or self._optional_string(payload, "original_url")
             or requested_url,
+            protocol=self._optional_string(payload, "protocol"),
         )
 
     def _optional_string(self, payload: Mapping[str, Any], key: str) -> Optional[str]:

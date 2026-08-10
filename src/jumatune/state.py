@@ -36,6 +36,7 @@ class ApplicationState:
     current_url: Optional[str] = None
     current_title: Optional[str] = None
     current_uploader: Optional[str] = None
+    current_is_live: Optional[bool] = None
     volume_persisted: bool = field(default=False, compare=False, repr=False)
     speed_persisted: bool = field(default=False, compare=False, repr=False)
 
@@ -86,6 +87,7 @@ class StateStore:
                 "current_url": state.current_url,
                 "current_title": state.current_title,
                 "current_uploader": state.current_uploader,
+                "current_is_live": state.current_is_live,
             }
         if state.volume_persisted or state.volume != DEFAULT_VOLUME:
             raw_state["volume"] = state.volume
@@ -98,6 +100,7 @@ class StateStore:
             "current_url": validated_state.current_url,
             "current_title": validated_state.current_title,
             "current_uploader": validated_state.current_uploader,
+            "current_is_live": validated_state.current_is_live,
         }
         if validated_state.volume_persisted:
             payload["volume"] = validated_state.volume
@@ -158,6 +161,12 @@ class StateStore:
         current_url = payload.get("current_url")
         self._validate_optional_string(current_url, "current_url")
 
+        current_is_live = payload.get("current_is_live")
+        if current_is_live is not None and not isinstance(current_is_live, bool):
+            raise InvalidStateError(
+                "application state current_is_live must be a boolean or null"
+            )
+
         volume_persisted = "volume" in payload and payload.get("volume") is not None
         volume = self._optional_number(payload, "volume")
         if volume is None:
@@ -181,6 +190,7 @@ class StateStore:
             current_url=current_url,
             current_title=current_title,
             current_uploader=current_uploader,
+            current_is_live=current_is_live,
             volume_persisted=volume_persisted,
             speed_persisted=speed_persisted,
         )

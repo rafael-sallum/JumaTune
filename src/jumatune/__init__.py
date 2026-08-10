@@ -1,6 +1,7 @@
 """JumaTune playback core."""
 
 from .application import (
+    ApplicationPlaybackStatus,
     NoLastUrlError,
     PlaybackPreferences,
     PlaybackService,
@@ -83,6 +84,7 @@ __all__ = [
     "is_youtube_url",
     "ALLOWED_SPEEDS",
     "ApplicationConfig",
+    "ApplicationPlaybackStatus",
     "ApplicationState",
     "DEFAULT_SPEED",
     "DEFAULT_VOLUME",

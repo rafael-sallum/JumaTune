@@ -50,6 +50,16 @@ class ConfigStoreTests(unittest.TestCase):
             {"default_speed": 1.1},
             {"live_buffer_seconds": 0},
             {"live_buffer_seconds": 31},
+            {"live_start_segments": 0},
+            {"live_start_segments": 21},
+            {"live_resume_buffer_seconds": 0},
+            {"live_resume_buffer_seconds": 31},
+            {"live_cache_seconds": 0},
+            {"live_cache_seconds": 301},
+            {
+                "live_resume_buffer_seconds": 10,
+                "live_cache_seconds": 5,
+            },
             {"remember_volume": 1},
             {"remember_speed": "yes"},
         )
@@ -59,6 +69,50 @@ class ConfigStoreTests(unittest.TestCase):
                 path.write_text(json.dumps(payload), encoding="utf-8")
                 with self.assertRaises(InvalidConfigError):
                     ConfigStore(path).load()
+
+    def test_new_live_configuration_is_parsed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "live_start_segments": 5,
+                        "live_resume_buffer_seconds": 2.5,
+                        "live_cache_seconds": 45,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            config = ConfigStore(path).load()
+        self.assertEqual(config.live_start_segments, 5)
+        self.assertEqual(config.live_resume_buffer_seconds, 2.5)
+        self.assertEqual(config.live_cache_seconds, 45.0)
+
+    def test_v04_live_buffer_migrates_to_legacy_equivalent_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text('{"live_buffer_seconds": 5}', encoding="utf-8")
+            config = ConfigStore(path).load()
+        self.assertEqual(config.live_start_segments, 3)
+        self.assertEqual(config.live_resume_buffer_seconds, 5.0)
+        self.assertEqual(config.live_cache_seconds, 15.0)
+
+    def test_explicit_new_fields_override_v04_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "live_buffer_seconds": 15,
+                        "live_resume_buffer_seconds": 3,
+                        "live_cache_seconds": 30,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            config = ConfigStore(path).load()
+        self.assertEqual(config.live_resume_buffer_seconds, 3.0)
+        self.assertEqual(config.live_cache_seconds, 30.0)
 
     def test_xdg_config_home_is_respected(self):
         with tempfile.TemporaryDirectory() as directory:

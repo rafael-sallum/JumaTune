@@ -60,6 +60,11 @@ class PlaybackStatus:
     position: Optional[float] = None
     duration: Optional[float] = None
     speed: Optional[float] = None
+    cache_pause_wait: Optional[float] = None
+    cache_seconds: Optional[float] = None
+    cache_duration: Optional[float] = None
+    paused_for_cache: Optional[bool] = None
+    cache_buffering_state: Optional[float] = None
 
 
 ProcessFactory = Callable[..., subprocess.Popen]
@@ -196,12 +201,25 @@ class MpvController:
         finally:
             connection.close()
 
-    def play(self, media_url: str) -> None:
-        """Replace the current item with a direct media URL."""
+    def play(
+        self, media_url: str, hls_start_segments: Optional[int] = None
+    ) -> None:
+        """Replace the current item, optionally starting an HLS live window back."""
 
         if not media_url.strip():
             raise ValueError("media URL must not be empty")
-        self.send_command(["loadfile", media_url, "replace"])
+        command = ["loadfile", media_url, "replace"]
+        if hls_start_segments is not None:
+            if (
+                isinstance(hls_start_segments, bool)
+                or not isinstance(hls_start_segments, int)
+                or hls_start_segments < 1
+            ):
+                raise ValueError("HLS start segments must be a positive integer")
+            command.append(
+                "demuxer-lavf-o=live_start_index=-{}".format(hls_start_segments)
+            )
+        self.send_command(command)
 
     def pause(self) -> None:
         """Pause playback."""
@@ -257,6 +275,13 @@ class MpvController:
             media_title=self._get_optional_property("media-title"),
             position=self._get_optional_property("time-pos"),
             duration=self._get_optional_property("duration"),
+            cache_pause_wait=self._get_optional_property("cache-pause-wait"),
+            cache_seconds=self._get_optional_property("cache-secs"),
+            cache_duration=self._get_optional_property("demuxer-cache-duration"),
+            paused_for_cache=self._get_optional_property("paused-for-cache"),
+            cache_buffering_state=self._get_optional_property(
+                "cache-buffering-state"
+            ),
         )
 
     def shutdown(self) -> None:
