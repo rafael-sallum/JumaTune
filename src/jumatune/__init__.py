@@ -11,6 +11,17 @@ from .player import (
     MpvStartError,
     PlaybackStatus,
 )
+from .resolver import (
+    InvalidMediaUrlError,
+    InvalidResolverOutputError,
+    MediaExtractionError,
+    MediaResolutionError,
+    NoCompatibleFormatError,
+    ResolvedMedia,
+    YouTubeResolver,
+    YtDlpNotFoundError,
+    is_youtube_url,
+)
 
 __all__ = [
     "MpvAlreadyRunningError",
@@ -22,5 +33,13 @@ __all__ = [
     "MpvProtocolError",
     "MpvStartError",
     "PlaybackStatus",
+    "InvalidMediaUrlError",
+    "InvalidResolverOutputError",
+    "MediaExtractionError",
+    "MediaResolutionError",
+    "NoCompatibleFormatError",
+    "ResolvedMedia",
+    "YouTubeResolver",
+    "YtDlpNotFoundError",
+    "is_youtube_url",
 ]
-

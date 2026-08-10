@@ -1,4 +1,4 @@
-"""Command-line interface for the JumaTune mpv playback core."""
+"""Command-line interface for the JumaTune playback core."""
 
 import argparse
 import json
@@ -7,9 +7,11 @@ from dataclasses import asdict
 from typing import Callable, Optional, Sequence
 
 from .player import MpvController, MpvError
+from .resolver import MediaResolutionError, YouTubeResolver, is_youtube_url
 
 
 ControllerFactory = Callable[[], MpvController]
+ResolverFactory = Callable[[], YouTubeResolver]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -22,8 +24,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("start", help="start the persistent mpv process")
 
-    play_parser = subparsers.add_parser("play", help="load a direct media URL")
-    play_parser.add_argument("url", help="direct media URL to load")
+    play_parser = subparsers.add_parser(
+        "play", help="load a YouTube or direct media URL"
+    )
+    play_parser.add_argument("url", help="YouTube or direct media URL to load")
 
     subparsers.add_parser("pause", help="pause playback")
     subparsers.add_parser("resume", help="resume playback")
@@ -40,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(
     argv: Optional[Sequence[str]] = None,
     controller_factory: ControllerFactory = MpvController,
+    resolver_factory: ResolverFactory = YouTubeResolver,
 ) -> int:
     """Run the requested command and return a process exit code."""
 
@@ -52,7 +57,10 @@ def main(
             process_id = controller.start()
             print("mpv started (pid {})".format(process_id))
         elif arguments.command == "play":
-            controller.play(arguments.url)
+            media_url = arguments.url
+            if is_youtube_url(media_url):
+                media_url = resolver_factory().resolve(media_url).stream_url
+            controller.play(media_url)
         elif arguments.command == "pause":
             controller.pause()
         elif arguments.command == "resume":
@@ -65,7 +73,7 @@ def main(
             print(json.dumps(asdict(controller.get_status()), sort_keys=True))
         elif arguments.command == "shutdown":
             controller.shutdown()
-    except (MpvError, ValueError) as error:
+    except (MediaResolutionError, MpvError, ValueError) as error:
         print("jumatune: {}".format(error), file=sys.stderr)
         return 1
     return 0

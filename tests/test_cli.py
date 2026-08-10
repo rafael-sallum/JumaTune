@@ -6,14 +6,20 @@ from unittest.mock import Mock
 
 from jumatune.cli import main
 from jumatune.player import MpvNotRunningError, PlaybackStatus
+from jumatune.resolver import MediaExtractionError, ResolvedMedia
 
 
 class CliTests(unittest.TestCase):
-    def run_cli(self, arguments, controller):
+    def run_cli(self, arguments, controller, resolver=None):
+        resolver = resolver or Mock()
         stdout = io.StringIO()
         stderr = io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            exit_code = main(arguments, controller_factory=lambda: controller)
+            exit_code = main(
+                arguments,
+                controller_factory=lambda: controller,
+                resolver_factory=lambda: resolver,
+            )
         return exit_code, stdout.getvalue(), stderr.getvalue()
 
     def test_start_prints_process_id(self):
@@ -28,13 +34,52 @@ class CliTests(unittest.TestCase):
 
     def test_play_passes_url_to_controller(self):
         controller = Mock()
+        resolver = Mock()
 
         exit_code, _, _ = self.run_cli(
-            ["play", "https://media.example/audio"], controller
+            ["play", "https://media.example/audio"], controller, resolver
         )
 
         self.assertEqual(exit_code, 0)
         controller.play.assert_called_once_with("https://media.example/audio")
+        resolver.resolve.assert_not_called()
+
+    def test_play_resolves_youtube_url_before_passing_it_to_controller(self):
+        controller = Mock()
+        resolver = Mock()
+        resolver.resolve.return_value = ResolvedMedia(
+            stream_url="https://stream.example/audio",
+            title="Example",
+            uploader=None,
+            thumbnail=None,
+            is_live=False,
+            original_url="https://www.youtube.com/watch?v=abc",
+        )
+
+        exit_code, _, stderr = self.run_cli(
+            ["play", "https://www.youtube.com/watch?v=abc"], controller, resolver
+        )
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(stderr, "")
+        resolver.resolve.assert_called_once_with(
+            "https://www.youtube.com/watch?v=abc"
+        )
+        controller.play.assert_called_once_with("https://stream.example/audio")
+
+    def test_play_reports_resolver_failure(self):
+        controller = Mock()
+        resolver = Mock()
+        resolver.resolve.side_effect = MediaExtractionError("video unavailable")
+
+        exit_code, stdout, stderr = self.run_cli(
+            ["play", "https://youtu.be/abc"], controller, resolver
+        )
+
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("jumatune: video unavailable", stderr)
+        controller.play.assert_not_called()
 
     def test_volume_passes_numeric_value_to_controller(self):
         controller = Mock()

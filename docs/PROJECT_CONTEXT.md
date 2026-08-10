@@ -103,11 +103,11 @@ yt-dlp will be responsible for:
 * Reading playlist metadata.
 * Obtaining title, channel, thumbnail, and live status.
 
-The first development milestone does not yet require yt-dlp integration.
+Native yt-dlp integration was added in version 0.2. It runs the system executable as a subprocess, selects `bestaudio/best`, and does not download media files.
 
 ## Planned capabilities
 
-### Version 0.1
+### Version 0.1 (completed)
 
 * Start and manage mpv.
 * Play a media URL.
@@ -116,13 +116,23 @@ The first development milestone does not yet require yt-dlp integration.
 * Stop playback.
 * Set player volume.
 * Read basic playback status.
+* Shut down mpv.
+
+### Version 0.2
+
+* Accept standard `youtube.com` and short `youtu.be` video URLs.
+* Resolve recorded videos and live streams through the system `yt-dlp` executable.
+* Prefer audio with a `bestaudio/best` fallback without downloading files.
+* Read title, channel/uploader, thumbnail, live status, and original URL when available.
+* Preserve direct media URL playback without invoking yt-dlp.
+
+### Later versions
+
 * Remember the last URL.
 * Display a tray icon.
 * Ask for a YouTube URL.
 * Show the current title.
 * Maintain simple favorites.
-
-### Later versions
 
 * Playlist queue.
 * Previous and next track.
@@ -163,7 +173,7 @@ Reconnection must have limits and backoff intervals to avoid infinite retry loop
 
 ## First milestone
 
-The first milestone is exclusively the playback core.
+The first milestone, version 0.1, completed the playback core.
 
 It should provide a Python command-line interface with operations conceptually similar to:
 
@@ -178,7 +188,7 @@ jumatune status
 jumatune shutdown
 ```
 
-For this milestone:
+For that milestone:
 
 * The URL may be a direct media URL.
 * YouTube URL resolution is not required.
@@ -189,3 +199,9 @@ For this milestone:
 * Packaging is not required.
 
 The goal is to prove that Python can reliably control a persistent mpv process through JSON IPC.
+
+## Second milestone
+
+Version 0.2 adds native resolution of individual YouTube video and live-stream URLs. The CLI resolves recognized YouTube hosts through `yt-dlp` and sends the resulting direct stream URL to the existing `MpvController`. Direct media URLs continue to bypass the resolver.
+
+This milestone does not add playlists, persistence, a tray interface, MPRIS, automatic reconnection, a graphical interface, or advanced buffering.

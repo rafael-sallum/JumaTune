@@ -1,16 +1,16 @@
 # JumaTune
 
-JumaTune is a lightweight Linux audio player designed to play YouTube videos, live streams, and playlists without keeping a browser open.
+JumaTune is a lightweight Linux audio player designed to play YouTube videos and live streams without keeping a browser open.
 
 The project uses `yt-dlp` to resolve YouTube content and `mpv` as its playback engine.
 
 ## Status
 
-JumaTune is currently in the initial development stage.
+JumaTune is currently at version 0.2.0.
 
-The first milestone is a Python command-line core capable of controlling mpv through its JSON IPC interface.
+Version 0.1 completed the Python command-line core that controls a persistent mpv process through JSON IPC. Version 0.2 adds native YouTube URL resolution through the system `yt-dlp` executable.
 
-Planned controls include:
+Available commands include:
 
 * Play.
 * Pause.
@@ -18,6 +18,17 @@ Planned controls include:
 * Stop.
 * Independent player volume.
 * Playback status.
+* Shutdown.
+
+YouTube videos and live streams can be played directly:
+
+```bash
+jumatune start
+jumatune play "https://www.youtube.com/watch?v=..."
+jumatune play "https://youtu.be/..."
+```
+
+Direct media URLs remain supported and bypass `yt-dlp`. Both `mpv` and `yt-dlp` must be installed and available on `PATH` for their respective operations.
 
 A Linux system tray interface will be added after the playback core is stable.
 
@@ -25,7 +36,7 @@ A Linux system tray interface will be added after the playback core is stable.
 
 Ubuntu Linux.
 
-## Planned technologies
+## Technologies
 
 * Python.
 * mpv.
