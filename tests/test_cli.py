@@ -1,5 +1,6 @@
 import io
 import json
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import Mock, patch
@@ -215,6 +216,17 @@ class CliTests(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertEqual(stdout, "")
         self.assertIn("jumatune: start mpv first", stderr)
+
+    def test_headless_status_does_not_import_gi(self):
+        controller = Mock()
+        controller.get_status.return_value = PlaybackStatus(running=False)
+
+        with patch.dict(sys.modules, {"gi": None}):
+            exit_code, stdout, stderr = self.run_cli(["status"], controller)
+
+        self.assertEqual(exit_code, 0)
+        self.assertFalse(json.loads(stdout)["running"])
+        self.assertEqual(stderr, "")
 
 
 if __name__ == "__main__":

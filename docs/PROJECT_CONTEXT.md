@@ -162,6 +162,15 @@ Native yt-dlp integration was added in version 0.2. It runs the system executabl
 * Expose safe original media metadata and mpv cache diagnostics through `jumatune status`.
 * Preserve hierarchical GTK submenus and document host-controlled GNOME rendering.
 
+### Version 0.6.0
+
+* Install JumaTune for one Linux user without modifying the system Python.
+* Provide a command on `~/.local/bin` that works independently of the source checkout.
+* Install a desktop launcher and replaceable JumaTune icon in XDG data directories.
+* Reuse distribution-provided PyGObject/GTK/AppIndicator bindings from an isolated application virtualenv.
+* Support safe reinstall/update, conservative uninstall, and explicit data purge.
+* Diagnose command-line and desktop runtime dependencies with `jumatune doctor`.
+
 ### Later versions
 
 * Playlist queue.
@@ -236,6 +245,20 @@ The menu refreshes after its own actions, when shown, and every ten seconds. You
 
 Favorites, Recent, Volume, and Speed are attached with GTK 3 `set_submenu()`, so the application exports a stable hierarchical main menu. Ayatana/AppIndicator hosts can choose how to render that hierarchy. In particular, the GNOME Shell AppIndicator extension may expand submenus inline; the application cannot force lateral geometry through the AppIndicator protocol and intentionally avoids shell-specific hacks.
 
+## Linux installation integration
+
+Version 0.6 keeps installation policy under `packaging/linux` rather than in the playback core. The user installer creates a private virtual environment under a versioned `${XDG_DATA_HOME:-~/.local/share}/jumatune/runtimes` directory, installs the Python package non-editably, and activates it through an atomic `current` symlink. The stable `~/.local/bin/jumatune` command resolves through `current`; the desktop entry and scalable icon are installed in the corresponding XDG data directories.
+
+The application virtualenv is created with `--system-site-packages`. This is a deliberate boundary: ordinary Python application code remains isolated, while native GI bindings supplied and maintained by the Linux distribution remain visible. PyGObject is not added as a pip dependency. Compatible pip/setuptools/wheel build tooling is installed only inside the private runtime because Ubuntu's Python 3.8 bootstrap tooling predates PEP 621 metadata. GTK and AppIndicator continue to be imported only by the tray adapter or explicit diagnostics, so playback CLI commands remain headless-compatible.
+
+The installer checks Python 3.8+, `venv`, mpv, yt-dlp, PyGObject, GTK 3, and AyatanaAppIndicator3/AppIndicator3 before changing the installed runtime. On recognized Debian-family systems it may print an `apt` suggestion, but it never invokes the package manager. Other distributions receive component-level guidance because package names cannot be assumed.
+
+Updates build a new venv directly at its final, unique runtime path because virtualenv shebangs contain absolute paths and a completed environment must not be moved. Only after the new console command and staged desktop entry pass validation does an atomic `current` symlink switch activate it; failure before activation leaves the prior target unchanged. Obsolete runtimes are removed after activation. Desktop entry and icon files are staged and replaced individually. The installer never reads or writes `${XDG_CONFIG_HOME:-~/.config}/jumatune`, so all v0.5 configuration and library data survive installation and updates.
+
+The installed desktop entry keeps the `Exec` path quoted but writes `TryExec` as an unquoted absolute path for reliable GIO/GNOME discovery. After activation, the installer refreshes the user `hicolor` cache with `gtk-update-icon-cache -f -t -q` and the applications database with `update-desktop-database -q` when those tools exist. Both operations are best-effort and use paths derived from `XDG_DATA_HOME`.
+
+The installed `uninstall.sh` removes the private runtime, command link, desktop entry, and icon. Its default behavior preserves the configuration directory. Only the explicit `--purge` option removes configuration, state, favorites, and history. Automated installation tests set temporary `HOME`, `XDG_DATA_HOME`, and `XDG_CONFIG_HOME` values and do not touch the real profile.
+
 ## Reconnection
 
 Direct YouTube media URLs may expire.
@@ -291,7 +314,7 @@ This milestone does not implement the system tray or any graphical integration.
 
 Version 0.3-B completes the basic version 0.3 desktop experience with a minimal Ubuntu-focused AppIndicator menu. The `jumatune tray` command ensures mpv is available, restores preferences, starts the indicator, and remains active until the user exits.
 
-The tray delegates playback workflows to `PlaybackService` and direct pause/resume/stop/status operations to `MpvController`. `TrayController` reads display preferences through `StateStore`; the GTK adapter itself does not execute yt-dlp or access files. The included `packaging/jumatune.desktop` is a development template only and is never copied into the user's profile automatically.
+The tray delegates playback workflows to `PlaybackService` and direct pause/resume/stop/status operations to `MpvController`. `TrayController` reads display preferences through `StateStore`; the GTK adapter itself does not execute yt-dlp or access files. Version 0.3 initially included a development-only desktop-entry template; version 0.6 supersedes it with the installable template under `packaging/linux`.
 
 Version 0.3.0 does not include playlists, favorites, MPRIS, multimedia keys, notifications, reconnection, packaging, or autostart.
 
@@ -306,3 +329,11 @@ This version does not add playlists, a queue, repeat/shuffle, MPRIS, multimedia 
 Version 0.5.0 stabilizes live playback without treating the rebuffer threshold as live-edge delay. New configurations use `live_start_segments`, `live_resume_buffer_seconds`, and `live_cache_seconds`. A version 0.4 `live_buffer_seconds` field remains accepted: when the new fields are absent, it maps to the old resume value and to `max(15, value)` for cache size.
 
 The normal status output now favors original URL and resolver metadata and includes useful cache diagnostics supported by mpv 0.32.0. This release does not add automatic reconnection, exact wall-clock live-edge tracking, or GNOME Shell-specific menu rendering code.
+
+## Version 0.6.0
+
+Version 0.6.0 turns the existing application into a user-installable Linux desktop program without changing playback behavior. `packaging/linux/install.sh` creates and validates a self-contained user runtime, installs the launcher integration, and leaves the development `.venv` unrelated to the installed application. Re-running it from a newer source release updates the runtime while preserving user data.
+
+The `jumatune doctor` command reports the package version, Python, mpv, yt-dlp, GTK/PyGObject/AppIndicator availability, configuration path, and mpv IPC path. Its native desktop imports are lazy and therefore do not make non-tray commands depend on GTK.
+
+This release provides source-based user installation for Linux, primarily validated for Ubuntu/Debian derivatives. It is not a `.deb`, Flatpak, autostart mechanism, or Windows/macOS installer, and it adds no playback features.

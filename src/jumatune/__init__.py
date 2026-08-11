@@ -1,5 +1,7 @@
 """JumaTune playback core."""
 
+__version__ = "0.6.0"
+
 from .application import (
     ApplicationPlaybackStatus,
     NoLastUrlError,
@@ -64,6 +66,7 @@ from .tray import (
 )
 
 __all__ = [
+    "__version__",
     "MpvAlreadyRunningError",
     "MpvCommandError",
     "MpvConnectionError",

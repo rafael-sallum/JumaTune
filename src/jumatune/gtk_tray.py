@@ -96,7 +96,7 @@ class GtkTrayApplication:
 
         self.indicator = self.AppIndicator.Indicator.new(
             "jumatune",
-            "audio-x-generic",
+            "jumatune",
             self.AppIndicator.IndicatorCategory.APPLICATION_STATUS,
         )
         self.indicator.set_status(self.AppIndicator.IndicatorStatus.ACTIVE)

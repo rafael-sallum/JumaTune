@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>JumaTune</title>
+  <circle cx="64" cy="64" r="58" fill="#563d7c"/>
+  <path d="M49 34v55a14 14 0 1 1-8-12.65V46l47-10v43a14 14 0 1 1-8-12.65V34z"
+        fill="#fff"/>
+</svg>

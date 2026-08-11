@@ -14,6 +14,7 @@ from .player import MpvController, MpvError
 from .resolver import MediaResolutionError, YouTubeResolver
 from .state import StateStore, StateStoreError
 from .tray import TrayDependencyError
+from . import __version__
 
 
 ControllerFactory = Callable[[], MpvController]
@@ -27,6 +28,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="jumatune", description="Control a persistent mpv process"
     )
+    parser.add_argument(
+        "--version", action="version", version="JumaTune {}".format(__version__)
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     subparsers.add_parser("start", help="start the persistent mpv process")
@@ -38,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("replay", help="replay the last saved URL")
     subparsers.add_parser("tray", help="run the Linux system tray interface")
     subparsers.add_parser("config-path", help="print the user config.json path")
+    subparsers.add_parser("doctor", help="check runtime and desktop dependencies")
 
     subparsers.add_parser("pause", help="pause playback")
     subparsers.add_parser("resume", help="resume playback")
@@ -68,6 +73,11 @@ def main(
 
     parser = build_parser()
     arguments = parser.parse_args(argv)
+    if arguments.command == "doctor":
+        from .diagnostics import run_doctor
+
+        return run_doctor()
+
     controller = controller_factory()
     state_store = state_store_factory()
     state_path = getattr(state_store, "path", None)

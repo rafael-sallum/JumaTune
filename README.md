@@ -6,9 +6,9 @@ The project uses `yt-dlp` to resolve YouTube content and `mpv` as its playback e
 
 ## Status
 
-JumaTune is currently at version 0.5.0.
+JumaTune is currently at version 0.6.0.
 
-Version 0.1 completed the persistent mpv JSON IPC core, version 0.2 added native YouTube resolution, version 0.3 added persisted playback preferences and the GTK/AppIndicator tray, version 0.4 added configurable defaults and the media library, and version 0.5 separates HLS live margin, cache capacity, and resume buffering while improving playback diagnostics.
+Version 0.1 completed the persistent mpv JSON IPC core, version 0.2 added native YouTube resolution, version 0.3 added persisted playback preferences and the GTK/AppIndicator tray, version 0.4 added configurable defaults and the media library, version 0.5 improved live buffering and diagnostics, and version 0.6 provides a user-local Linux installation with desktop integration.
 
 Available commands include:
 
@@ -35,6 +35,7 @@ jumatune volume 30
 jumatune speed 1.25
 jumatune tray
 jumatune config-path
+jumatune doctor
 ```
 
 Direct media URLs remain supported and bypass `yt-dlp`. Both `mpv` and `yt-dlp` must be installed and available on `PATH` for their respective operations.
@@ -82,6 +83,65 @@ Recorded videos, direct URLs, and unknown live status restore the general 3-seco
 
 `jumatune status` reports the original URL, safe title/uploader, live indicator, playback position, and available mpv cache diagnostics. Temporary resolved `googlevideo.com` URLs are intentionally omitted. `demuxer-cache-duration` is an estimate and can be unavailable or inaccurate on some streams.
 
+## Installation
+
+### Linux (Ubuntu/Debian and derivatives)
+
+Version 0.6 provides an official user-local Linux installation. It does not use `sudo pip`, modify the system Python, edit shell startup files, or depend on the repository after installation. Ubuntu/Debian and derivatives are the primary validated target.
+
+Install the system runtime requirements first when they are absent:
+
+```bash
+sudo apt install python3-venv mpv yt-dlp python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1
+```
+
+Ubuntu GNOME normally also provides an indicator host through `gnome-shell-extension-appindicator`. Package names differ on other distributions; the required components are Python 3.8 or newer with `venv`, mpv, the external `yt-dlp` executable, PyGObject, GTK 3, and either AyatanaAppIndicator3 or AppIndicator3. The installer detects missing components and prints guidance, but never invokes a package manager.
+
+From a release/source directory, run:
+
+```bash
+./packaging/linux/install.sh
+```
+
+The installer builds a non-editable package in a dedicated virtual environment created with `--system-site-packages`. That flag lets the isolated application see the distribution-provided native GTK bindings without attempting to install PyGObject through pip. On Python 3.8 it also installs compatible pip/setuptools/wheel build tooling inside that private environment; this normally requires access to the Python package index on first installation but does not modify the system Python. It installs:
+
+```text
+${XDG_DATA_HOME:-~/.local/share}/jumatune/current/venv
+${XDG_DATA_HOME:-~/.local/share}/jumatune/uninstall.sh
+~/.local/bin/jumatune
+${XDG_DATA_HOME:-~/.local/share}/applications/jumatune.desktop
+${XDG_DATA_HOME:-~/.local/share}/icons/hicolor/scalable/apps/jumatune.svg
+```
+
+The command path is a stable symbolic link to the private runtime. If `~/.local/bin` is not on `PATH`, the installer reports that condition without modifying `.bashrc`, `.zshrc`, or equivalent files. After the desktop session notices the installed entry, search for **JumaTune** in the application launcher, or run from any directory:
+
+```bash
+jumatune --help
+jumatune doctor
+jumatune status
+jumatune tray
+```
+
+When available, the installer refreshes the user `hicolor` icon cache and desktop application database after activation. These refreshes are best-effort: unavailable tools or cache failures do not invalidate an otherwise successful installation.
+
+To update or reinstall, run `install.sh` from the newer release. A complete new runtime is built and checked in a staging directory before it replaces the active runtime; a build or desktop-entry validation failure preserves the previous runtime. Configuration, state, favorites, and history live under `${XDG_CONFIG_HOME:-~/.config}/jumatune` and are not part of that replacement.
+
+To uninstall while preserving all user data:
+
+```bash
+"${XDG_DATA_HOME:-$HOME/.local/share}/jumatune/uninstall.sh"
+```
+
+To explicitly delete configuration, playback state, favorites, and history as well:
+
+```bash
+"${XDG_DATA_HOME:-$HOME/.local/share}/jumatune/uninstall.sh" --purge
+```
+
+`--purge` is destructive. A normal uninstall deliberately keeps those files so a later reinstall restores the user's library and preferences.
+
+On other Linux distributions the same XDG installation layout is used, but dependency package names and AppIndicator host availability are distribution-specific. Windows and macOS do not yet have official desktop installation support. The playback/configuration core remains independent from the Ubuntu packaging layer.
+
 ## Ubuntu tray requirements
 
 The desktop interface uses the distribution-provided GTK 3, PyGObject, and Ayatana AppIndicator bindings. On Ubuntu, install missing bindings manually with:
@@ -94,7 +154,9 @@ The legacy `gir1.2-appindicator3-0.1` namespace is supported as a fallback. Ubun
 
 JumaTune defines Favorites, Recent, Volume, and Speed as real GTK child submenus using `set_submenu()`. Some GNOME AppIndicator hosts render exported submenus inline instead of as lateral menus. That presentation and its geometry are controlled by the shell extension; JumaTune does not attempt fragile host-specific positioning workarounds.
 
-Create the development environment with access to those system bindings:
+## Development installation
+
+Development continues to use a repository-local editable environment, independently from the installed application runtime:
 
 ```bash
 python3 -m venv --system-site-packages .venv
@@ -108,16 +170,13 @@ Run the tray from a graphical desktop session:
 jumatune tray
 ```
 
-The repository includes [packaging/jumatune.desktop](packaging/jumatune.desktop) as a development desktop-entry template. Validate and test it manually after ensuring `jumatune` is on the graphical session's `PATH`:
+The installable desktop-entry template is [packaging/linux/jumatune.desktop](packaging/linux/jumatune.desktop). Its executable placeholder is intentionally resolved by the installer. Validate the installed copy in an isolated test prefix or validate the template syntax with:
 
 ```bash
-desktop-file-validate packaging/jumatune.desktop
-mkdir -p ~/.local/share/applications
-cp packaging/jumatune.desktop ~/.local/share/applications/jumatune.desktop
-gtk-launch jumatune
+desktop-file-validate packaging/linux/jumatune.desktop
 ```
 
-Copying the template is an explicit development step; JumaTune does not install it or configure autostart automatically.
+Automated packaging tests override `HOME`, `XDG_DATA_HOME`, and `XDG_CONFIG_HOME`; they never install into the developer's real profile. Autostart is not configured.
 
 ## Initial platform
 
