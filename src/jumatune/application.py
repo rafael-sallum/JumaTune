@@ -80,7 +80,7 @@ StateListener = Callable[[PlaybackState], None]
 class PlaybackService:
     """Own application playback rules without depending on CLI or GTK."""
 
-    LIVE_STALL_SECONDS = 12.0
+    LIVE_STALL_SECONDS = 5.0
     LIVE_RECOVERY_MAX_ATTEMPTS = 3
     LIVE_RECOVERY_BACKOFF_SECONDS = (2.0, 5.0, 10.0)
     RECORDED_FALLBACK_TERMINATIONS = frozenset(

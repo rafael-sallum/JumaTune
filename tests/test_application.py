@@ -942,6 +942,16 @@ class LiveRecoveryTests(unittest.TestCase):
         )
         self.assertEqual(self.service.playback_state, PlaybackState.PLAYING)
 
+    def test_recovers_before_twelve_seconds_of_dead_air(self):
+        self.service.monitor()
+        self.assertEqual(self.service.playback_state, PlaybackState.BUFFERING)
+        self.now[0] = 7.0
+
+        self.service.monitor()
+
+        self.resolver.resolve.assert_called_once_with(self.url)
+        self.assertEqual(self.service.playback_state, PlaybackState.PLAYING)
+
     def test_successful_recovery_resets_consecutive_failure_count(self):
         fresh_media = self.resolver.resolve.return_value
         self.resolver.resolve.side_effect = [

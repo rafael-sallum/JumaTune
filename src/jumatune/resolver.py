@@ -158,7 +158,7 @@ class YouTubeResolver:
         command.extend(
             [
                 "--format",
-                "bestaudio/best",
+                "bestaudio/worst",
                 "--dump-single-json",
                 "--no-download",
                 url,
