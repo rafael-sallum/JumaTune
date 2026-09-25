@@ -2,7 +2,12 @@ import os
 import unittest
 from unittest.mock import Mock, patch
 
-from jumatune.gtk_tray import GtkTrayApplication, run_tray
+from jumatune.gtk_tray import (
+    GtkTrayApplication,
+    configure_url_dialog,
+    present_url_dialog,
+    run_tray,
+)
 from jumatune.library import FavoriteItem, HistoryItem
 from jumatune.tray import TrayDependencyError, TrayViewState
 
@@ -15,6 +20,9 @@ class FakeMenu:
         self.items.append(item)
 
     def show_all(self):
+        pass
+
+    def connect(self, *_args):
         pass
 
 
@@ -79,7 +87,7 @@ class GtkTraySubmenuTests(unittest.TestCase):
             pause_label="Pausar",
             pause_enabled=True,
             stop_enabled=True,
-            replay_enabled=True,
+            new_url_enabled=True,
             volume=60.0,
             speed=1.0,
             favorites=(FavoriteItem("https://example/f", "Favorite"),),
@@ -105,6 +113,53 @@ class GtkTraySubmenuTests(unittest.TestCase):
         self.assertIn(
             "Recent", [item.label for item in application.recent_item.submenu.items]
         )
+
+    def test_main_menu_has_no_replay_item(self):
+        application = GtkTrayApplication.__new__(GtkTrayApplication)
+        application.Gtk = FakeGtk
+        application.menu = FakeMenu()
+        for name, label in (
+            ("status_item", "Nada tocando"),
+            ("pause_item", "Pausar"),
+            ("stop_item", "Parar"),
+            ("new_url_item", "Nova URL"),
+            ("add_favorite_item", "Adicionar aos favoritos"),
+            ("favorites_item", "Favoritos"),
+            ("recent_item", "Recentes"),
+            ("volume_item", "Volume"),
+            ("speed_item", "Velocidade"),
+            ("quit_item", "Sair"),
+        ):
+            setattr(application, name, FakeMenuItem(label))
+
+        application._build_menu()
+
+        labels = [item.label for item in application.menu.items]
+        self.assertNotIn("Reproduzir novamente", labels)
+        self.assertIn("Recentes", labels)
+        self.assertIn("Favoritos", labels)
+
+
+class UrlDialogConfigurationTests(unittest.TestCase):
+    def test_dialog_is_wide_centered_focused_and_enter_uses_default_action(self):
+        dialog = Mock()
+        entry = Mock()
+        gtk = Mock()
+        gtk.WindowPosition.CENTER_ALWAYS = "center"
+        gtk.ResponseType.OK = "ok"
+
+        configure_url_dialog(dialog, entry, gtk)
+
+        dialog.set_default_size.assert_called_once_with(520, -1)
+        dialog.set_position.assert_called_once_with("center")
+        dialog.set_keep_above.assert_called_once_with(True)
+        dialog.set_default_response.assert_called_once_with("ok")
+        entry.set_activates_default.assert_called_once_with(True)
+
+        present_url_dialog(dialog, entry)
+        dialog.show_all.assert_called_once_with()
+        entry.grab_focus.assert_called_once_with()
+        dialog.present.assert_called_once_with()
 
 
 if __name__ == "__main__":

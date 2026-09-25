@@ -14,8 +14,8 @@ from jumatune.diagnostics import (
 
 
 class DiagnosticsTests(unittest.TestCase):
-    def test_public_version_is_0_6_0(self):
-        self.assertEqual(__version__, "0.6.0")
+    def test_public_version_is_0_7_0(self):
+        self.assertEqual(__version__, "0.7.0")
 
     @patch("jumatune.diagnostics.ConfigStore")
     @patch("jumatune.diagnostics._desktop_checks")
@@ -38,6 +38,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(by_name["yt-dlp"].detail, "2026.01.01")
         self.assertTrue(by_name["GTK 3"].ok)
         self.assertIn("mpv.sock", by_name["mpv IPC"].detail)
+        self.assertIn("jumatune.log", by_name["Playback log"].detail)
         config_store_class.return_value.load.assert_called_once_with()
 
     def test_doctor_fails_for_missing_required_dependency(self):
@@ -52,7 +53,7 @@ class DiagnosticsTests(unittest.TestCase):
                 exit_code = run_doctor()
 
         self.assertEqual(exit_code, 1)
-        self.assertIn("JumaTune 0.6.0", output.getvalue())
+        self.assertIn("JumaTune 0.7.0", output.getvalue())
         self.assertIn("MISSING", format_diagnostics(checks))
 
     def test_cli_doctor_does_not_construct_playback_dependencies(self):

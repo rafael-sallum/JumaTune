@@ -1,16 +1,19 @@
 """Desktop-tray behavior independent from GTK and AppIndicator APIs."""
 
+import math
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Tuple
 
 from .application import (
+    ApplicationPlaybackStatus,
     PlaybackService,
     PlaybackServiceError,
     is_temporary_googlevideo_url,
 )
 from .config import ConfigStoreError
 from .library import FavoriteItem, HistoryItem, LibraryService, LibraryStoreError
-from .player import MpvController, MpvError, PlaybackStatus
+from .player import MpvController, MpvError
+from .playback import PlaybackState
 from .resolver import MediaResolutionError
 from .state import ApplicationState, StateStore, StateStoreError
 
@@ -34,7 +37,7 @@ class TrayViewState:
     pause_label: str
     pause_enabled: bool
     stop_enabled: bool
-    replay_enabled: bool
+    new_url_enabled: bool
     volume: float
     speed: float
     favorite_enabled: bool = False
@@ -59,22 +62,56 @@ _EXPECTED_ACTION_ERRORS = (
 )
 
 
-def pause_action_label(status: PlaybackStatus) -> str:
+def pause_action_label(status: Any) -> str:
     """Return the single pause/resume menu label for a player status."""
 
     return "Retomar" if status.paused else "Pausar"
 
 
-def format_status_label(status: PlaybackStatus, state: ApplicationState) -> str:
-    """Build a user-facing media label without exposing temporary stream URLs."""
+def format_playback_time(seconds: Optional[float]) -> str:
+    """Format non-negative media seconds as ``MM:SS`` or ``H:MM:SS``."""
 
+    if (
+        seconds is None
+        or isinstance(seconds, bool)
+        or not isinstance(seconds, (int, float))
+        or not math.isfinite(float(seconds))
+        or seconds < 0
+    ):
+        return "--:--"
+    total = int(seconds)
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return "{}:{:02d}:{:02d}".format(hours, minutes, secs)
+    return "{:02d}:{:02d}".format(minutes, secs)
+
+
+def format_status_label(
+    status: ApplicationPlaybackStatus, state: Optional[ApplicationState] = None
+) -> str:
+    """Build a state-aware label without exposing temporary stream URLs."""
+
+    state_labels = {
+        PlaybackState.RESOLVING: "Resolvendo URL...",
+        PlaybackState.LOADING: "Carregando áudio...",
+        PlaybackState.RECOVERING: "Reconectando live...",
+        PlaybackState.ERROR: "Falha ao reproduzir",
+    }
+    playback_state = getattr(status, "playback_state", PlaybackState.PLAYING)
+    if playback_state in state_labels:
+        return state_labels[playback_state]
     if not status.running or status.idle is True:
         return "Nada tocando"
 
-    title = state.current_title
-    uploader = state.current_uploader
-    if not title and not is_temporary_googlevideo_url(status.media_url or ""):
-        title = status.media_title
+    title = getattr(status, "title", None)
+    uploader = getattr(status, "uploader", None)
+    if state is not None:
+        title = title or state.current_title
+        uploader = uploader or state.current_uploader
+        media_url = getattr(status, "media_url", None) or ""
+        if not title and not is_temporary_googlevideo_url(media_url):
+            title = getattr(status, "media_title", None)
 
     if title and uploader:
         label = "{} — {}".format(uploader, title)
@@ -83,9 +120,22 @@ def format_status_label(status: PlaybackStatus, state: ApplicationState) -> str:
     else:
         label = "Reproduzindo"
 
-    if status.paused:
-        return "{} (Pausado)".format(label)
-    return label
+    if playback_state == PlaybackState.BUFFERING:
+        progress = "Bufferizando..."
+    elif getattr(status, "is_live", None) is True:
+        progress = "⏸ LIVE" if status.paused else "▶ LIVE"
+    elif status.duration is not None:
+        symbol = "⏸" if status.paused else "▶"
+        progress = "{} {} / {}".format(
+            symbol,
+            format_playback_time(status.position),
+            format_playback_time(status.duration),
+        )
+    elif status.paused:
+        progress = "⏸ Pausado"
+    else:
+        progress = "▶ Reproduzindo"
+    return "{}\n{}".format(label, progress)
 
 
 class TrayController:
@@ -117,7 +167,7 @@ class TrayController:
 
         try:
             state = self.state_store.load()
-            status = self.controller.get_status()
+            status = self.playback_service.status()
             preferences = self.playback_service.preferences()
             preference_volume = getattr(preferences, "volume", state.volume)
             preference_speed = getattr(preferences, "speed", state.speed)
@@ -132,17 +182,26 @@ class TrayController:
                 self._report_error(error)
             return None
 
-        media_active = status.running and status.idle is not True
+        media_active = status.running and status.idle is not True and status.playback_state in (
+            PlaybackState.PLAYING,
+            PlaybackState.PAUSED,
+            PlaybackState.BUFFERING,
+        )
+        operation_active = status.playback_state in (
+            PlaybackState.RESOLVING,
+            PlaybackState.LOADING,
+            PlaybackState.RECOVERING,
+        )
         current_url = state.current_url if media_active else None
         current_is_favorite = bool(
             current_url and any(item.url == current_url for item in favorites)
         )
         return TrayViewState(
-            status_label=format_status_label(status, state),
+            status_label=format_status_label(status),
             pause_label=pause_action_label(status),
             pause_enabled=media_active,
-            stop_enabled=media_active,
-            replay_enabled=bool(state.last_url),
+            stop_enabled=media_active or operation_active,
+            new_url_enabled=not operation_active,
             volume=float(preference_volume),
             speed=float(preference_speed),
             favorite_enabled=bool(current_url) and not current_is_favorite,
@@ -169,20 +228,20 @@ class TrayController:
         """Pause or resume according to the current mpv status."""
 
         def action() -> None:
-            status = self.controller.get_status()
+            status = self.playback_service.status()
             if not status.running or status.idle is True:
                 raise TrayActionError("Nenhuma mídia está tocando.")
             if status.paused:
-                self.controller.resume()
+                self.playback_service.resume()
             else:
-                self.controller.pause()
+                self.playback_service.pause()
 
         return self._run_action(action)
 
     def stop(self) -> bool:
         """Stop current media while leaving mpv and persisted replay state alive."""
 
-        return self._run_action(self.controller.stop)
+        return self._run_action(self.playback_service.stop)
 
     def select_volume(self, value: float) -> bool:
         """Apply a menu volume through PlaybackService."""
@@ -201,10 +260,10 @@ class TrayController:
             if self.library_service is None:
                 raise TrayActionError("Biblioteca indisponível.")
             state = self.state_store.load()
-            status = self.controller.get_status()
+            status = self.playback_service.status()
             if not state.current_url or not status.running or status.idle is True:
                 raise TrayActionError("Nenhuma mídia identificável está tocando.")
-            title = state.current_title or status.media_title or state.current_url
+            title = state.current_title or status.title or state.current_url
             self.library_service.add_favorite(
                 state.current_url, title, state.current_uploader
             )
@@ -240,8 +299,8 @@ class TrayController:
 
         succeeded = True
         try:
-            if self.controller.is_running():
-                self.controller.shutdown()
+            self.playback_service.cancel_pending()
+            self.controller.shutdown()
         except _EXPECTED_ACTION_ERRORS as error:
             succeeded = False
             self._report_error(error)
@@ -258,7 +317,12 @@ class TrayController:
         return True
 
     def _report_error(self, error: BaseException) -> None:
-        message = str(error).strip() or error.__class__.__name__
+        diagnostic = getattr(self.playback_service, "last_diagnostic", None)
+        message = (
+            diagnostic.message
+            if diagnostic is not None and isinstance(diagnostic.message, str)
+            else str(error).strip() or error.__class__.__name__
+        )
         self.error_reporter(message)
 
 
@@ -269,5 +333,6 @@ __all__ = [
     "TrayViewState",
     "VOLUME_CHOICES",
     "format_status_label",
+    "format_playback_time",
     "pause_action_label",
 ]

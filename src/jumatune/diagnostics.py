@@ -9,6 +9,7 @@ from typing import List, Optional, Sequence
 
 from . import __version__
 from .config import ConfigStore, ConfigStoreError
+from .logging_utils import default_log_path
 from .player import default_socket_path
 
 
@@ -112,6 +113,9 @@ def collect_diagnostics() -> List[DiagnosticCheck]:
         checks.append(DiagnosticCheck("Config", False, str(error)))
     checks.append(
         DiagnosticCheck("mpv IPC", True, str(default_socket_path()), required=False)
+    )
+    checks.append(
+        DiagnosticCheck("Playback log", True, str(default_log_path()), required=False)
     )
     return checks
 

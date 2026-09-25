@@ -110,11 +110,11 @@ def main(
         elif arguments.command == "config-path":
             print(config_store.path if config_store else ConfigStore().path)
         elif arguments.command == "pause":
-            controller.pause()
+            service.pause()
         elif arguments.command == "resume":
-            controller.resume()
+            service.resume()
         elif arguments.command == "stop":
-            controller.stop()
+            service.stop()
         elif arguments.command == "volume":
             service.set_volume(arguments.value)
         elif arguments.command == "speed":
