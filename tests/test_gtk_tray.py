@@ -48,6 +48,9 @@ class FakeMenuItem:
     def set_sensitive(self, sensitive):
         self.sensitive = sensitive
 
+    def set_label(self, label):
+        self.label = label
+
 
 class FakeRadioMenuItem:
     @staticmethod
@@ -138,6 +141,100 @@ class GtkTraySubmenuTests(unittest.TestCase):
         self.assertNotIn("Reproduzir novamente", labels)
         self.assertIn("Recentes", labels)
         self.assertIn("Favoritos", labels)
+
+
+class GtkTrayRefreshTests(unittest.TestCase):
+    def _make_application(self):
+        application = GtkTrayApplication.__new__(GtkTrayApplication)
+        application.Gtk = FakeGtk
+        application._updating_menu = False
+        application._last_volume = None
+        application._last_speed = None
+        application._last_favorites_snapshot = None
+        application._last_recent_items = None
+        for name, label in (
+            ("status_item", None),
+            ("pause_item", "Pausar"),
+            ("stop_item", "Parar"),
+            ("new_url_item", "Nova URL"),
+            ("add_favorite_item", "Adicionar aos favoritos"),
+            ("favorites_item", "Favoritos"),
+            ("recent_item", "Recentes"),
+            ("volume_item", "Volume"),
+            ("speed_item", "Velocidade"),
+        ):
+            setattr(application, name, FakeMenuItem(label))
+        return application
+
+    def _snapshot(
+        self,
+        status_label="Example",
+        volume=60.0,
+        speed=1.0,
+        favorites=(),
+        recent_items=(),
+        remove_favorite_enabled=False,
+    ):
+        return TrayViewState(
+            status_label=status_label,
+            pause_label="Pausar",
+            pause_enabled=True,
+            stop_enabled=True,
+            new_url_enabled=True,
+            volume=volume,
+            speed=speed,
+            remove_favorite_enabled=remove_favorite_enabled,
+            favorites=favorites,
+            recent_items=recent_items,
+        )
+
+    def test_unchanged_preferences_keep_open_submenus_across_refreshes(self):
+        application = self._make_application()
+        application._apply_snapshot(self._snapshot(status_label="00:00:01"))
+        volume_submenu = application.volume_item.submenu
+        speed_submenu = application.speed_item.submenu
+        favorites_submenu = application.favorites_item.submenu
+        recent_submenu = application.recent_item.submenu
+
+        application._apply_snapshot(self._snapshot(status_label="00:00:02"))
+
+        self.assertIs(application.volume_item.submenu, volume_submenu)
+        self.assertIs(application.speed_item.submenu, speed_submenu)
+        self.assertIs(application.favorites_item.submenu, favorites_submenu)
+        self.assertIs(application.recent_item.submenu, recent_submenu)
+        self.assertEqual(application.status_item.label, "00:00:02")
+
+    def test_changed_volume_rebuilds_only_the_volume_submenu(self):
+        application = self._make_application()
+        application._apply_snapshot(self._snapshot(volume=60.0))
+        speed_submenu = application.speed_item.submenu
+        favorites_submenu = application.favorites_item.submenu
+        recent_submenu = application.recent_item.submenu
+        volume_submenu = application.volume_item.submenu
+
+        application._apply_snapshot(self._snapshot(volume=80.0))
+
+        self.assertIsNot(application.volume_item.submenu, volume_submenu)
+        self.assertIs(application.speed_item.submenu, speed_submenu)
+        self.assertIs(application.favorites_item.submenu, favorites_submenu)
+        self.assertIs(application.recent_item.submenu, recent_submenu)
+
+    def test_changed_favorites_rebuild_only_the_favorites_submenu(self):
+        application = self._make_application()
+        application._apply_snapshot(self._snapshot())
+        volume_submenu = application.volume_item.submenu
+        speed_submenu = application.speed_item.submenu
+        recent_submenu = application.recent_item.submenu
+        favorites_submenu = application.favorites_item.submenu
+
+        application._apply_snapshot(
+            self._snapshot(favorites=(FavoriteItem("https://example/f", "Favorite"),))
+        )
+
+        self.assertIsNot(application.favorites_item.submenu, favorites_submenu)
+        self.assertIs(application.volume_item.submenu, volume_submenu)
+        self.assertIs(application.speed_item.submenu, speed_submenu)
+        self.assertIs(application.recent_item.submenu, recent_submenu)
 
 
 class UrlDialogConfigurationTests(unittest.TestCase):

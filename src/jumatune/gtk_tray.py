@@ -96,6 +96,10 @@ class GtkTrayApplication:
         self._event_stop = threading.Event()
         self._monitor_running = False
         self._idle_monitor_ticks = 0
+        self._last_volume: Optional[float] = None
+        self._last_speed: Optional[float] = None
+        self._last_favorites_snapshot: Optional[Tuple[Any, Any]] = None
+        self._last_recent_items: Optional[Tuple[Any, ...]] = None
 
         self.tray_controller = TrayController(
             controller=controller,
@@ -187,12 +191,21 @@ class GtkTrayApplication:
         self.recent_item.set_sensitive(snapshot.new_url_enabled)
         self.add_favorite_item.set_sensitive(snapshot.favorite_enabled)
 
+        favorites_snapshot = (snapshot.favorites, snapshot.remove_favorite_enabled)
         self._updating_menu = True
         try:
-            self._rebuild_volume_menu(snapshot.volume)
-            self._rebuild_speed_menu(snapshot.speed)
-            self._rebuild_favorites_menu(snapshot)
-            self._rebuild_recent_menu(snapshot)
+            if snapshot.volume != self._last_volume:
+                self._rebuild_volume_menu(snapshot.volume)
+                self._last_volume = snapshot.volume
+            if snapshot.speed != self._last_speed:
+                self._rebuild_speed_menu(snapshot.speed)
+                self._last_speed = snapshot.speed
+            if favorites_snapshot != self._last_favorites_snapshot:
+                self._rebuild_favorites_menu(snapshot)
+                self._last_favorites_snapshot = favorites_snapshot
+            if snapshot.recent_items != self._last_recent_items:
+                self._rebuild_recent_menu(snapshot)
+                self._last_recent_items = snapshot.recent_items
         finally:
             self._updating_menu = False
 
