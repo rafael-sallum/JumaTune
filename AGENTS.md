@@ -76,6 +76,12 @@ After implementing a task:
 
 ## Current development stage
 
-The first milestone is a command-line core that controls mpv through JSON IPC.
+JumaTune has a command-line core, GTK 3/AppIndicator tray, favorites and recent
+history, persisted preferences, live-specific HLS buffering, and a user-local
+Linux installer. Version 0.7 adds explicit application playback states,
+event-confirmed loading, bounded YouTube-live recovery, stale mpv IPC recovery,
+tray progress/feedback, and lightweight diagnostics.
 
-Do not implement the system tray, GTK interface, favorites, playlists, MPRIS, automatic reconnection, packaging, or desktop integration until explicitly requested.
+Continue to preserve the existing layer boundaries and Linux installation/runtime
+behavior. Do not add playlists, MPRIS, media keys, notifications, cloud sync, new
+packaging formats, or other unrelated capabilities unless explicitly requested.

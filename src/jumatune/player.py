@@ -1,17 +1,20 @@
 """Control a persistent mpv process through its JSON IPC socket."""
 
+import errno
 import itertools
 import json
 import os
 import socket
+import stat
 import subprocess
 import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Callable, Dict, Optional, Sequence
 
 from .constants import ALLOWED_SPEEDS, DEFAULT_CACHE_PAUSE_WAIT, DEFAULT_CACHE_SECONDS
+from .playback import PlaybackLoadResult, PlaybackTermination
 
 
 class MpvError(RuntimeError):
@@ -45,6 +48,26 @@ class MpvCommandError(MpvError):
         super().__init__("mpv rejected command {!r}: {}".format(list(command), error))
         self.command = list(command)
         self.error = error
+
+
+class MpvPlaybackError(MpvError):
+    """Raised when mpv accepts ``loadfile`` but playback is not confirmed."""
+
+    def __init__(self, result: PlaybackLoadResult) -> None:
+        messages = {
+            PlaybackTermination.TIMEOUT: "mpv timed out while loading the media",
+            PlaybackTermination.LOAD_FAILURE: "mpv could not open the media",
+            PlaybackTermination.MPV_ERROR: "mpv stopped because of a playback error",
+            PlaybackTermination.IMMEDIATE_END: "the media ended before playback started",
+            PlaybackTermination.EOF: "the media ended before playback could be confirmed",
+            PlaybackTermination.STOP: "media loading was stopped",
+            PlaybackTermination.QUIT: "mpv exited while loading the media",
+        }
+        message = messages.get(result.termination, "mpv did not start playback")
+        if result.detail:
+            message = "{} ({})".format(message, result.detail)
+        super().__init__(message)
+        self.result = result
 
 
 @dataclass(frozen=True)
@@ -93,6 +116,7 @@ class MpvController:
         mpv_executable: str = "mpv",
         connection_timeout: float = 2.0,
         startup_timeout: float = 5.0,
+        load_timeout: float = 20.0,
         process_factory: ProcessFactory = subprocess.Popen,
         socket_factory: SocketFactory = socket.socket,
     ) -> None:
@@ -100,6 +124,7 @@ class MpvController:
         self.mpv_executable = mpv_executable
         self.connection_timeout = connection_timeout
         self.startup_timeout = startup_timeout
+        self.load_timeout = load_timeout
         self._process_factory = process_factory
         self._socket_factory = socket_factory
         self._request_ids = itertools.count(1)
@@ -176,6 +201,16 @@ class MpvController:
         connection.close()
         return True
 
+    def recover_stale_socket(self) -> bool:
+        """Replace an unusable IPC socket with one fresh persistent mpv process."""
+
+        if not self.socket_path.exists() or self.is_running():
+            return False
+        if not self.socket_path.is_socket():
+            return False
+        self.start()
+        return True
+
     def send_command(self, command: Sequence[Any]) -> Any:
         """Send one JSON IPC command and return the response data field."""
 
@@ -203,8 +238,8 @@ class MpvController:
 
     def play(
         self, media_url: str, hls_start_segments: Optional[int] = None
-    ) -> None:
-        """Replace the current item, optionally starting an HLS live window back."""
+    ) -> PlaybackLoadResult:
+        """Replace the current item and wait until mpv actually starts playback."""
 
         if not media_url.strip():
             raise ValueError("media URL must not be empty")
@@ -219,7 +254,100 @@ class MpvController:
             command.append(
                 "demuxer-lavf-o=live_start_index=-{}".format(hls_start_segments)
             )
-        self.send_command(command)
+        result = self._send_load_and_confirm(command)
+        if not result.loaded:
+            raise MpvPlaybackError(result)
+        return result
+
+    def _send_load_and_confirm(self, command: Sequence[Any]) -> PlaybackLoadResult:
+        """Observe mpv events until the requested item starts, ends, or times out."""
+
+        request_id = next(self._request_ids)
+        payload = json.dumps(
+            {"command": list(command), "request_id": request_id},
+            separators=(",", ":"),
+        ).encode("utf-8") + b"\n"
+        connection = self._connect()
+        deadline = time.monotonic() + self.load_timeout
+        buffer = b""
+        acknowledged = False
+        start_seen = False
+        file_loaded = False
+        playback_restarted = False
+        end_result: Optional[PlaybackLoadResult] = None
+        try:
+            connection.sendall(payload)
+            while time.monotonic() < deadline:
+                remaining = max(0.01, deadline - time.monotonic())
+                connection.settimeout(min(self.connection_timeout, remaining))
+                try:
+                    chunk = connection.recv(65536)
+                except socket.timeout:
+                    continue
+                if not chunk:
+                    raise MpvProtocolError(
+                        "mpv closed the connection while loading media"
+                    )
+                buffer += chunk
+                while b"\n" in buffer:
+                    raw_message, buffer = buffer.split(b"\n", 1)
+                    if not raw_message:
+                        continue
+                    message = self._decode_message(raw_message)
+                    if message.get("request_id") == request_id:
+                        error_name = message.get("error")
+                        if error_name != "success":
+                            raise MpvCommandError(
+                                command, str(error_name or "unknown error")
+                            )
+                        acknowledged = True
+                        if playback_restarted:
+                            return PlaybackLoadResult(
+                                loaded=True,
+                                file_loaded=file_loaded,
+                                playback_started=True,
+                            )
+                        if end_result is not None:
+                            return end_result
+                        continue
+                    event = message.get("event")
+                    if event == "start-file":
+                        start_seen = True
+                    elif event == "file-loaded" and start_seen:
+                        file_loaded = True
+                    elif event == "playback-restart" and (start_seen or file_loaded):
+                        playback_restarted = True
+                        if acknowledged:
+                            return PlaybackLoadResult(
+                                loaded=True,
+                                file_loaded=file_loaded,
+                                playback_started=True,
+                            )
+                    elif event == "end-file" and start_seen:
+                        end_result = PlaybackLoadResult.from_end_file(
+                            message, file_loaded
+                        )
+                        if acknowledged:
+                            return end_result
+            detail = (
+                "playback-restart was not observed"
+                if acknowledged
+                else "loadfile acknowledgement was not observed"
+            )
+            return PlaybackLoadResult(
+                loaded=False,
+                termination=PlaybackTermination.TIMEOUT,
+                detail=detail,
+                file_loaded=file_loaded,
+            )
+        except MpvError:
+            raise
+        except OSError as error:
+            raise MpvConnectionError(
+                "communication with mpv failed while loading media: {}".format(error)
+            ) from error
+        finally:
+            connection.close()
 
     def pause(self) -> None:
         """Pause playback."""
@@ -285,9 +413,47 @@ class MpvController:
         )
 
     def shutdown(self) -> None:
-        """Ask the persistent mpv process to exit."""
+        """Stop mpv or safely discard an unresponsive stale IPC socket."""
 
-        self.send_command(["quit"])
+        socket_identity = self._shutdown_socket_identity()
+        if socket_identity is None:
+            return
+        try:
+            self.send_command(["quit"])
+        except MpvNotRunningError:
+            return
+        except MpvConnectionError as error:
+            cause = error.__cause__
+            if not isinstance(cause, OSError) or cause.errno != errno.ECONNREFUSED:
+                raise
+        self._remove_shutdown_socket(socket_identity)
+
+    def listen_events(
+        self, handler: Callable[[Dict[str, Any]], None], stop_event: Any
+    ) -> None:
+        """Forward mpv events on one connection until cancellation or disconnect."""
+
+        connection = self._connect()
+        buffer = b""
+        try:
+            connection.settimeout(1.0)
+            while not stop_event.is_set():
+                try:
+                    chunk = connection.recv(65536)
+                except socket.timeout:
+                    continue
+                if not chunk:
+                    raise MpvConnectionError("mpv event connection was closed")
+                buffer += chunk
+                while b"\n" in buffer:
+                    raw_message, buffer = buffer.split(b"\n", 1)
+                    if not raw_message:
+                        continue
+                    message = self._decode_message(raw_message)
+                    if "event" in message:
+                        handler(message)
+        finally:
+            connection.close()
 
     def _get_optional_property(self, name: str) -> Any:
         try:
@@ -332,16 +498,22 @@ class MpvController:
                 raw_message, buffer = buffer.split(b"\n", 1)
                 if not raw_message:
                     continue
-                try:
-                    message = json.loads(raw_message.decode("utf-8"))
-                except (UnicodeDecodeError, ValueError) as error:
-                    raise MpvProtocolError("mpv returned invalid JSON") from error
+                message = self._decode_message(raw_message)
                 if message.get("request_id") != request_id:
                     continue
                 error_name = message.get("error")
                 if error_name != "success":
                     raise MpvCommandError(command, str(error_name or "unknown error"))
                 return message.get("data")
+
+    def _decode_message(self, raw_message: bytes) -> Dict[str, Any]:
+        try:
+            message = json.loads(raw_message.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as error:
+            raise MpvProtocolError("mpv returned invalid JSON") from error
+        if not isinstance(message, dict):
+            raise MpvProtocolError("mpv returned a non-object JSON message")
+        return message
 
     def _prepare_socket_directory(self) -> None:
         try:
@@ -364,6 +536,49 @@ class MpvController:
             self.socket_path.unlink()
         except OSError as error:
             raise MpvStartError(
+                "could not remove stale IPC socket {}: {}".format(
+                    self.socket_path, error
+                )
+            ) from error
+
+    def _shutdown_socket_identity(self) -> Optional[Sequence[int]]:
+        try:
+            socket_stat = self.socket_path.lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise MpvConnectionError(
+                "could not inspect mpv IPC socket {}: {}".format(
+                    self.socket_path, error
+                )
+            ) from error
+        if not stat.S_ISSOCK(socket_stat.st_mode):
+            return None
+        return (socket_stat.st_dev, socket_stat.st_ino)
+
+    def _remove_shutdown_socket(self, expected_identity: Sequence[int]) -> None:
+        try:
+            current_stat = self.socket_path.lstat()
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            raise MpvConnectionError(
+                "could not inspect mpv IPC socket {}: {}".format(
+                    self.socket_path, error
+                )
+            ) from error
+        current_identity = (current_stat.st_dev, current_stat.st_ino)
+        if (
+            not stat.S_ISSOCK(current_stat.st_mode)
+            or current_identity != tuple(expected_identity)
+        ):
+            return
+        try:
+            self.socket_path.unlink()
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            raise MpvConnectionError(
                 "could not remove stale IPC socket {}: {}".format(
                     self.socket_path, error
                 )

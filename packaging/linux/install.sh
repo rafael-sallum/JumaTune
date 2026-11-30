@@ -80,7 +80,7 @@ fi
 
 mkdir -p "$data_home" "$bin_dir" "$desktop_dir" "$icon_dir" "$runtimes_dir"
 stage_root="$(mktemp -d "$data_home/.jumatune-install.XXXXXX")"
-runtime_dir="$(mktemp -d "$runtimes_dir/0.6.0.XXXXXX")"
+runtime_dir="$(mktemp -d "$runtimes_dir/0.7.0.XXXXXX")"
 runtime_name="${runtime_dir##*/}"
 runtime_activated=false
 
@@ -174,7 +174,7 @@ while IFS= read -r -d '' old_runtime; do
 done < <(find "$runtimes_dir" -mindepth 1 -maxdepth 1 -type d -print0)
 
 echo
-echo "JumaTune 0.6.0 installed successfully."
+echo "JumaTune 0.7.0 installed successfully."
 echo "  Command: $launcher_path"
 echo "  Runtime: $app_dir/current/venv"
 echo "  Launcher: $desktop_path"

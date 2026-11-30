@@ -1,19 +1,23 @@
+import errno
 import json
 import socket
+import stat
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 from jumatune.constants import ALLOWED_SPEEDS
 from jumatune.player import (
     MpvCommandError,
     MpvController,
     MpvNotRunningError,
+    MpvPlaybackError,
     MpvProtocolError,
     MpvStartError,
     PlaybackStatus,
 )
+from jumatune.playback import PlaybackLoadResult, PlaybackTermination
 
 
 class FakeSocket:
@@ -37,10 +41,20 @@ class FakeSocket:
         self.sent.append(payload)
 
     def recv(self, _size):
-        return self.responses.pop(0) if self.responses else b""
+        response = self.responses.pop(0) if self.responses else b""
+        if isinstance(response, BaseException):
+            raise response
+        return response
 
     def close(self):
         self.closed = True
+
+
+class TimeoutWhenEmptySocket(FakeSocket):
+    def recv(self, size):
+        if self.responses:
+            return super().recv(size)
+        raise socket.timeout()
 
 
 def successful_response(request_id=1, data=None):
@@ -107,6 +121,9 @@ class MpvControllerCommandTests(unittest.TestCase):
     def test_playback_methods_send_expected_commands(self):
         controller = MpvController()
         controller.send_command = Mock()
+        controller._send_load_and_confirm = Mock(
+            return_value=PlaybackLoadResult(loaded=True, playback_started=True)
+        )
 
         controller.play("https://media.example/audio")
         controller.pause()
@@ -114,26 +131,28 @@ class MpvControllerCommandTests(unittest.TestCase):
         controller.stop()
         controller.set_volume(35)
         controller.set_speed(1.25)
-        controller.shutdown()
 
+        controller._send_load_and_confirm.assert_called_once_with(
+            ["loadfile", "https://media.example/audio", "replace"]
+        )
         self.assertEqual(
             controller.send_command.call_args_list,
             [
-                call(["loadfile", "https://media.example/audio", "replace"]),
                 call(["set_property", "pause", True]),
                 call(["set_property", "pause", False]),
                 call(["stop"]),
                 call(["set_property", "volume", 35]),
                 call(["set_property", "speed", 1.25]),
-                call(["quit"]),
             ],
         )
 
     def test_hls_live_start_is_a_file_local_load_option(self):
         controller = MpvController()
-        controller.send_command = Mock()
+        controller._send_load_and_confirm = Mock(
+            return_value=PlaybackLoadResult(loaded=True, playback_started=True)
+        )
         controller.play("https://stream.example/live.m3u8", hls_start_segments=5)
-        controller.send_command.assert_called_once_with(
+        controller._send_load_and_confirm.assert_called_once_with(
             [
                 "loadfile",
                 "https://stream.example/live.m3u8",
@@ -141,6 +160,106 @@ class MpvControllerCommandTests(unittest.TestCase):
                 "demuxer-lavf-o=live_start_index=-5",
             ]
         )
+
+    def test_play_confirms_file_loaded_and_playback_restart(self):
+        messages = b"".join(
+            (
+                b'{"event":"start-file"}\n',
+                successful_response(request_id=1),
+                b'{"event":"file-loaded"}\n',
+                b'{"event":"playback-restart"}\n',
+            )
+        )
+        controller = self.make_controller(FakeSocket([messages]))
+
+        result = controller.play("https://media.example/audio")
+
+        self.assertTrue(result.loaded)
+        self.assertTrue(result.file_loaded)
+        self.assertTrue(result.playback_started)
+
+    def test_play_reports_timeout_after_command_acknowledgement(self):
+        controller = self.make_controller(
+            TimeoutWhenEmptySocket([successful_response(request_id=1)])
+        )
+        controller.load_timeout = 0.01
+        controller.connection_timeout = 0.001
+
+        with self.assertRaises(MpvPlaybackError) as context:
+            controller.play("https://media.example/audio")
+
+        self.assertEqual(
+            context.exception.result.termination, PlaybackTermination.TIMEOUT
+        )
+        self.assertEqual(
+            context.exception.result.detail,
+            "playback-restart was not observed",
+        )
+
+    def test_play_reports_immediate_end_instead_of_success(self):
+        messages = b"".join(
+            (
+                successful_response(request_id=1),
+                b'{"event":"start-file"}\n',
+                b'{"event":"end-file","reason":"error","file_error":"loading failed"}\n',
+            )
+        )
+        controller = self.make_controller(FakeSocket([messages]))
+
+        with self.assertRaises(MpvPlaybackError) as context:
+            controller.play("https://media.example/audio")
+
+        self.assertEqual(
+            context.exception.result.termination,
+            PlaybackTermination.LOAD_FAILURE,
+        )
+        self.assertEqual(
+            context.exception.result.detail,
+            "end-file reason=error; file_error=loading failed",
+        )
+
+    def test_play_distinguishes_eof_after_file_loaded(self):
+        messages = b"".join(
+            (
+                b'{"event":"start-file"}\n',
+                b'{"event":"file-loaded"}\n',
+                successful_response(request_id=1),
+                b'{"event":"end-file","reason":"eof"}\n',
+            )
+        )
+        controller = self.make_controller(FakeSocket([messages]))
+
+        with self.assertRaises(MpvPlaybackError) as context:
+            controller.play("https://media.example/empty")
+
+        self.assertEqual(context.exception.result.termination, PlaybackTermination.EOF)
+        self.assertTrue(context.exception.result.file_loaded)
+
+    def test_play_classifies_eof_before_file_loaded_as_immediate_end(self):
+        messages = b"".join(
+            (
+                successful_response(request_id=1),
+                b'{"event":"start-file"}\n',
+                b'{"event":"end-file","reason":"eof"}\n',
+            )
+        )
+        controller = self.make_controller(FakeSocket([messages]))
+
+        with self.assertRaises(MpvPlaybackError) as context:
+            controller.play("https://media.example/empty")
+
+        self.assertEqual(
+            context.exception.result.termination,
+            PlaybackTermination.IMMEDIATE_END,
+        )
+
+    def test_unknown_end_file_reason_is_a_meaningful_load_failure(self):
+        result = PlaybackLoadResult.from_end_file(
+            {"event": "end-file", "reason": "unknown"}, file_loaded=False
+        )
+
+        self.assertEqual(result.termination, PlaybackTermination.LOAD_FAILURE)
+        self.assertEqual(result.detail, "end-file reason=unknown")
 
     def test_volume_must_be_between_zero_and_one_hundred(self):
         controller = MpvController()
@@ -274,6 +393,76 @@ class MpvControllerStartTests(unittest.TestCase):
             with self.assertRaises(MpvStartError):
                 controller.start()
 
+            self.assertEqual(socket_path.read_text(encoding="utf-8"), "keep me")
+
+    def test_recover_stale_socket_starts_fresh_mpv(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            socket_path = Path(temporary_directory) / "mpv.sock"
+            socket_path.touch()
+            controller = MpvController(socket_path=socket_path)
+            controller.is_running = Mock(return_value=False)
+            controller.start = Mock(return_value=1234)
+
+            with patch.object(Path, "is_socket", return_value=True):
+                recovered = controller.recover_stale_socket()
+
+        self.assertTrue(recovered)
+        controller.start.assert_called_once_with()
+
+
+class MpvControllerShutdownTests(unittest.TestCase):
+    def test_normal_shutdown_sends_quit_and_removes_socket(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            socket_path = Path(temporary_directory) / "mpv.sock"
+            socket_path.touch()
+            controller = MpvController(socket_path=socket_path)
+            controller.send_command = Mock()
+            socket_stat = Mock(st_mode=stat.S_IFSOCK, st_dev=1, st_ino=2)
+
+            with patch.object(Path, "lstat", return_value=socket_stat):
+                controller.shutdown()
+
+            controller.send_command.assert_called_once_with(["quit"])
+            self.assertFalse(socket_path.exists())
+
+    def test_missing_socket_is_already_stopped(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            socket_path = Path(temporary_directory) / "missing.sock"
+            controller = MpvController(socket_path=socket_path)
+            controller.send_command = Mock()
+
+            controller.shutdown()
+
+            controller.send_command.assert_not_called()
+
+    def test_connection_refused_stale_socket_is_removed_without_retry(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            socket_path = Path(temporary_directory) / "mpv.sock"
+            socket_path.touch()
+            refused = ConnectionRefusedError(errno.ECONNREFUSED, "refused")
+            socket_factory = Mock(return_value=FakeSocket(connect_error=refused))
+            controller = MpvController(
+                socket_path=socket_path,
+                socket_factory=socket_factory,
+            )
+            socket_stat = Mock(st_mode=stat.S_IFSOCK, st_dev=1, st_ino=2)
+
+            with patch.object(Path, "lstat", return_value=socket_stat):
+                controller.shutdown()
+
+            self.assertFalse(socket_path.exists())
+            socket_factory.assert_called_once_with(socket.AF_UNIX, socket.SOCK_STREAM)
+
+    def test_shutdown_never_deletes_a_regular_file(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            socket_path = Path(temporary_directory) / "mpv.sock"
+            socket_path.write_text("keep me", encoding="utf-8")
+            controller = MpvController(socket_path=socket_path)
+            controller.send_command = Mock()
+
+            controller.shutdown()
+
+            controller.send_command.assert_not_called()
             self.assertEqual(socket_path.read_text(encoding="utf-8"), "keep me")
 
 

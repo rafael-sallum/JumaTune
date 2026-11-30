@@ -6,9 +6,9 @@ The project uses `yt-dlp` to resolve YouTube content and `mpv` as its playback e
 
 ## Status
 
-JumaTune is currently at version 0.6.0.
+JumaTune is currently at version 0.7.0.
 
-Version 0.1 completed the persistent mpv JSON IPC core, version 0.2 added native YouTube resolution, version 0.3 added persisted playback preferences and the GTK/AppIndicator tray, version 0.4 added configurable defaults and the media library, version 0.5 improved live buffering and diagnostics, and version 0.6 provides a user-local Linux installation with desktop integration.
+Version 0.1 completed the persistent mpv JSON IPC core, version 0.2 added native YouTube resolution, version 0.3 added persisted playback preferences and the GTK/AppIndicator tray, version 0.4 added configurable defaults and the media library, version 0.5 improved live buffering and diagnostics, version 0.6 provided a user-local Linux installation, and version 0.7 makes loading, playback state, recovery, and user feedback reliable.
 
 Available commands include:
 
@@ -42,7 +42,25 @@ Direct media URLs remain supported and bypass `yt-dlp`. Both `mpv` and `yt-dlp` 
 
 The `start` and `tray` commands restore the effective volume and speed. With `remember_volume` or `remember_speed` enabled, a value stored in `state.json` wins over the corresponding configured default. With remembering disabled, changes affect only the current mpv session and the configured default is used on the next start.
 
-The tray menu provides replay, dynamic pause/resume, stop, URL entry, favorites, recent history, volume, playback speed, current title, and exit. Favorites and recent items use their original URLs and the same `PlaybackService` path as CLI playback. Temporary direct `googlevideo.com` URLs are never stored. Exiting the tray also shuts down the persistent mpv process.
+The tray menu provides dynamic pause/resume, stop, URL entry, favorites, recent history, volume, playback speed, current title/progress, and exit. The ambiguous tray replay item was removed; `jumatune replay` remains available for command-line compatibility. Favorites and recent items use their original URLs and the same `PlaybackService` path as CLI playback. Temporary direct `googlevideo.com` URLs are never stored. Exiting the tray also shuts down the persistent mpv process.
+
+## Playback reliability and feedback
+
+Recorded YouTube videos are the primary supported use case in version 0.7. YouTube live playback remains available on a best-effort, experimental basis: current YouTube HLS manifests can play their initial segments and then return HTTP 403 for later segments, including when opened directly with mpv outside JumaTune. The application can detect the resulting empty-cache stall and reconnect, but cannot guarantee continued live delivery when the upstream segments are rejected.
+
+JumaTune uses explicit application states: `IDLE`, `RESOLVING`, `LOADING`, `PLAYING`, `PAUSED`, `BUFFERING`, `RECOVERING`, and `ERROR`. These rules live in `PlaybackService`, outside GTK, and `jumatune status` exposes the current `playback_state` plus a safe `last_error` when one is available in the current process.
+
+An accepted mpv `loadfile` command is no longer considered successful by itself. JumaTune waits up to 20 seconds for mpv 0.32-compatible `start-file`, `file-loaded`, and `playback-restart` events, and distinguishes timeout, immediate EOF, stop, and mpv/open errors. History and current-media metadata are written only after confirmed playback. The original YouTube page URL remains the persisted identity; signed Googlevideo URLs are neither persisted nor shown in diagnostics.
+
+YouTube resolution first obtains live-status metadata with yt-dlp's default client selection. Confirmed recorded media is then resolved with `youtube:player_client=web_embedded`, avoiding the Android VR signed URLs observed returning HTTP 403 in mpv. If mpv cannot confirm that recorded URL because of a load failure, immediate end, early EOF, or load timeout, JumaTune performs exactly one fresh resolution with yt-dlp's default strategy and tries that new URL once. Identical temporary URLs are not retried. Confirmed live streams and media with unknown live status keep yt-dlp's default client selection and never enter this recorded-only fallback, so HLS detection and live recovery are unchanged. Direct media URLs continue to bypass yt-dlp.
+
+For a confirmed YouTube live, sustained cache pause with an empty cache is treated as a stall after 12 seconds. JumaTune then resolves the original YouTube URL again, preserving the existing HLS profile. Recovery is limited to three consecutive failed attempts with bounded backoff. A recovery confirmed by mpv resets that failure count; a new stall must again remain empty for 12 seconds before another attempt. Momentary buffering does not reconnect, and Stop/Sair cancels pending resolution or recovery.
+
+If an mpv IPC socket exists but refuses connections, a playback operation safely starts one fresh persistent mpv process, restores volume and speed, and retries once. Other mpv command errors do not trigger restart loops.
+
+The tray refreshes immediately on state changes and monitors active playback every two seconds, falling back to its ten-second idle cadence. Recorded media shows elapsed/total time, while live media shows `LIVE` instead of treating mpv's rolling live-window duration as a broadcast duration. The Nova URL dialog is centered, kept visible, starts at 520 pixels wide, focuses the URL field, and uses Enter as the Reproduzir action.
+
+Playback failures are logged with the Python standard library to `${XDG_STATE_HOME:-~/.local/state}/jumatune/jumatune.log`. The log rotates at 256 KiB with two backups and removes temporary signed Googlevideo URLs from diagnostic text. Internal categories include `resolver_failure`, `load_failure`, `load_timeout`, and `mpv_error`, with details such as the `end-file` reason or a missing `playback-restart`; GTK continues to show a concise failure message.
 
 ## Configuration and user data
 
@@ -81,7 +99,7 @@ The live settings have distinct meanings:
 
 Recorded videos, direct URLs, and unknown live status restore the general 3-second resume/15-second cache profile. A version 0.4 config containing only `live_buffer_seconds: N` remains valid and maps to resume `N`, cache `max(15, N)`, and the default three-segment HLS start.
 
-`jumatune status` reports the original URL, safe title/uploader, live indicator, playback position, and available mpv cache diagnostics. Temporary resolved `googlevideo.com` URLs are intentionally omitted. `demuxer-cache-duration` is an estimate and can be unavailable or inaccurate on some streams.
+`jumatune status` reports the explicit playback state, last in-process playback error, original URL, safe title/uploader, live indicator, playback position, and available mpv cache diagnostics. Temporary resolved `googlevideo.com` URLs are intentionally omitted. `demuxer-cache-duration` is an estimate and can be unavailable or inaccurate on some streams.
 
 ## Installation
 
@@ -138,7 +156,7 @@ To explicitly delete configuration, playback state, favorites, and history as we
 "${XDG_DATA_HOME:-$HOME/.local/share}/jumatune/uninstall.sh" --purge
 ```
 
-`--purge` is destructive. A normal uninstall deliberately keeps those files so a later reinstall restores the user's library and preferences.
+`--purge` is destructive. It removes configuration/library files and the XDG state log. A normal uninstall deliberately keeps them so a later reinstall restores the user's library and preferences and retains diagnostics.
 
 On other Linux distributions the same XDG installation layout is used, but dependency package names and AppIndicator host availability are distribution-specific. Windows and macOS do not yet have official desktop installation support. The playback/configuration core remains independent from the Ubuntu packaging layer.
 

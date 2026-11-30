@@ -174,6 +174,8 @@ class CliTests(unittest.TestCase):
         self.assertFalse(payload["paused"])
         self.assertEqual(payload["volume"], 40.0)
         self.assertEqual(payload["speed"], 1.25)
+        self.assertEqual(payload["playback_state"], "playing")
+        self.assertIn("last_error", payload)
 
     def test_status_exposes_original_live_metadata_not_googlevideo_url(self):
         controller = Mock()

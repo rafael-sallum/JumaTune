@@ -3,6 +3,7 @@
 import json
 import subprocess
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, Callable, Mapping, Optional
 from urllib.parse import parse_qs, urlparse
 
@@ -60,6 +61,13 @@ _FORMAT_ERROR_MARKERS = (
     "no suitable formats",
 )
 
+class YouTubeResolutionStrategy(str, Enum):
+    """Small, explicit set of supported yt-dlp YouTube client strategies."""
+
+    DEFAULT = "default"
+    WEB_EMBEDDED = "web_embedded"
+    ANDROID = "android"
+
 
 def is_youtube_url(url: str) -> bool:
     """Return whether a HTTP(S) URL belongs to a recognized YouTube host."""
@@ -92,19 +100,73 @@ class YouTubeResolver:
         self._run_factory = run_factory
 
     def resolve(self, url: str) -> ResolvedMedia:
-        """Resolve a supported YouTube URL without downloading its media."""
+        """Resolve YouTube media, refining recordings with ``web_embedded``."""
+
+        initial_media = self.resolve_with_strategy(
+            url, YouTubeResolutionStrategy.DEFAULT
+        )
+        if initial_media.is_live is False:
+            try:
+                recorded_media = self.resolve_with_strategy(
+                    url, YouTubeResolutionStrategy.WEB_EMBEDDED
+                )
+            except NoCompatibleFormatError:
+                return initial_media
+            return ResolvedMedia(
+                stream_url=recorded_media.stream_url,
+                title=recorded_media.title or initial_media.title,
+                uploader=recorded_media.uploader or initial_media.uploader,
+                thumbnail=recorded_media.thumbnail or initial_media.thumbnail,
+                is_live=False,
+                original_url=recorded_media.original_url,
+                protocol=recorded_media.protocol,
+            )
+        return initial_media
+
+    def resolve_with_strategy(
+        self, url: str, strategy: YouTubeResolutionStrategy
+    ) -> ResolvedMedia:
+        """Resolve once using one named strategy, for bounded playback fallback."""
 
         self._validate_media_url(url)
+        if not isinstance(strategy, YouTubeResolutionStrategy):
+            raise ValueError(
+                "unsupported YouTube resolution strategy: {!r}".format(strategy)
+            )
+        if strategy is YouTubeResolutionStrategy.WEB_EMBEDDED:
+            player_client = "web_embedded"
+        elif strategy is YouTubeResolutionStrategy.ANDROID:
+            player_client = "android"
+        else:
+            player_client = None
+        return self._extract(url, player_client=player_client)
+
+    def _extract(
+        self, url: str, player_client: Optional[str] = None
+    ) -> ResolvedMedia:
+        """Run one bounded yt-dlp extraction with an optional YouTube client."""
+
         command = [
             self.executable,
             "--no-playlist",
             "--no-warnings",
-            "--format",
-            "bestaudio/best",
-            "--dump-single-json",
-            "--no-download",
-            url,
         ]
+        if player_client is not None:
+            command.extend(
+                [
+                    "--extractor-args",
+                    "youtube:player_client={}".format(player_client),
+                ]
+            )
+        command.extend(
+            [
+                "--format",
+                "bestaudio/worst",
+                "--dump-single-json",
+                "--no-download",
+                url,
+            ]
+        )
         try:
             completed_process = self._run_factory(
                 command,

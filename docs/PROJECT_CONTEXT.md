@@ -171,12 +171,30 @@ Native yt-dlp integration was added in version 0.2. It runs the system executabl
 * Support safe reinstall/update, conservative uninstall, and explicit data purge.
 * Diagnose command-line and desktop runtime dependencies with `jumatune doctor`.
 
+### Version 0.7.0
+
+* Represent playback explicitly as idle, resolving, loading, playing, paused,
+  buffering, recovering, or error outside the GTK layer.
+* Confirm mpv loading through JSON IPC events instead of treating `loadfile`
+  acknowledgement as successful playback.
+* Classify normal EOF, user stop, immediate end, timeout, load failure, and mpv
+  playback errors without exposing temporary media URLs.
+* Detect sustained empty-cache stalls on confirmed YouTube live streams and
+  re-resolve their original URLs with bounded attempts and backoff.
+* Restart a persistent mpv once when its existing IPC socket is stale, restore
+  preferences, and retry the interrupted playback operation once.
+* Show immediate resolving/loading/buffering/recovery/error feedback, recorded
+  progress, and a clear LIVE marker in the tray.
+* Remove replay from the tray while preserving `jumatune replay` in the CLI.
+* Provide a centered, wider, focused URL-entry dialog with Enter as its default
+  playback action.
+* Write compact, sanitized playback diagnostics to an XDG state log.
+
 ### Later versions
 
 * Playlist queue.
 * Previous and next track.
 * Shuffle and repeat.
-* Automatic live-stream reconnection.
 * MPRIS integration.
 * Multimedia keyboard controls.
 * Notifications with thumbnail.
@@ -224,6 +242,14 @@ Version 0.4 also persists the current original URL for favorite eligibility. Pre
 
 Version 0.5 persists the resolver's current live indicator alongside the original URL and display metadata. `PlaybackService.status()` combines this safe state with mpv diagnostics including cache thresholds, estimated cache duration, buffering percentage, and whether playback is paused for cache. It never returns a temporary resolved Googlevideo URL through the normal CLI status.
 
+Version 0.7 does not persist transient application playback states. Current media
+metadata and recent history are saved only after mpv emits events confirming that
+playback started. A failed resolution, open, immediate end, or load timeout does
+not enter history. `last_url` keeps its version 0.3 replay semantics, all JSON
+formats remain at version 1, and temporary Googlevideo URLs remain invalid stored
+identities. Normal EOF, Stop, and confirmed failure clear current-media fields
+without clearing `last_url`, favorites, or playback preferences.
+
 ## Configuration and library storage
 
 Version 0.4 uses these independent files under `${XDG_CONFIG_HOME}/jumatune`, falling back to `~/.config/jumatune`:
@@ -233,7 +259,7 @@ Version 0.4 uses these independent files under `${XDG_CONFIG_HOME}/jumatune`, fa
 * `favorites.json`: versioned favorite items containing original URL, title, and uploader.
 * `history.json`: versioned MRU history containing original URL, title, and uploader.
 
-`ConfigStore`, `FavoritesStore`, and `HistoryStore` validate known data, tolerate unknown fields, create directories automatically, and replace files atomically. `LibraryService` owns favorite deduplication and history MRU/limit rules. `PlaybackService` records history only after mpv accepts playback, reusing metadata from the single resolver call. No store accepts temporary Googlevideo URLs.
+`ConfigStore`, `FavoritesStore`, and `HistoryStore` validate known data, tolerate unknown fields, create directories automatically, and replace files atomically. `LibraryService` owns favorite deduplication and history MRU/limit rules. `PlaybackService` records history only after confirmed playback, reusing the final resolver metadata. No store accepts temporary Googlevideo URLs.
 
 ## Linux tray integration
 
@@ -242,6 +268,15 @@ Version 0.3.0 uses GTK 3 through PyGObject and prefers the `AyatanaAppIndicator3
 `TrayController` contains toolkit-independent menu decisions and action handling. `GtkTrayApplication` renders the AppIndicator menu and native dialogs. The GTK bindings are imported only when `jumatune tray` runs, so headless CLI commands retain their existing behavior.
 
 The menu refreshes after its own actions, when shown, and every ten seconds. YouTube resolution and replay run outside the GTK main thread. Errors from user-initiated tray actions are shown in GTK dialogs.
+
+Version 0.7 adds immediate state-change refreshes and a two-second monitor cadence
+while playback or a playback operation is active; idle/error monitoring retains
+the ten-second cadence. Network resolution, mpv load confirmation, and live
+recovery all remain outside the GTK main thread. Recorded items show elapsed and
+total time, live items show `LIVE`, and state labels describe resolving, loading,
+buffering, recovery, and failure. The tray replay entry is removed, but the CLI
+replay command and internal workflow remain. The Nova URL dialog is a centered,
+520-pixel-wide GTK dialog with automatic entry focus and a default Enter action.
 
 Favorites, Recent, Volume, and Speed are attached with GTK 3 `set_submenu()`, so the application exports a stable hierarchical main menu. Ayatana/AppIndicator hosts can choose how to render that hierarchy. In particular, the GNOME Shell AppIndicator extension may expand submenus inline; the application cannot force lateral geometry through the AppIndicator protocol and intentionally avoids shell-specific hacks.
 
@@ -257,15 +292,74 @@ Updates build a new venv directly at its final, unique runtime path because virt
 
 The installed desktop entry keeps the `Exec` path quoted but writes `TryExec` as an unquoted absolute path for reliable GIO/GNOME discovery. After activation, the installer refreshes the user `hicolor` cache with `gtk-update-icon-cache -f -t -q` and the applications database with `update-desktop-database -q` when those tools exist. Both operations are best-effort and use paths derived from `XDG_DATA_HOME`.
 
-The installed `uninstall.sh` removes the private runtime, command link, desktop entry, and icon. Its default behavior preserves the configuration directory. Only the explicit `--purge` option removes configuration, state, favorites, and history. Automated installation tests set temporary `HOME`, `XDG_DATA_HOME`, and `XDG_CONFIG_HOME` values and do not touch the real profile.
+The installed `uninstall.sh` removes the private runtime, command link, desktop entry, and icon. Its default behavior preserves the configuration directory and diagnostic log. Only the explicit `--purge` option removes configuration, playback state, favorites, history, and the XDG state log. Automated installation tests set temporary `HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, and `XDG_STATE_HOME` values and do not touch the real profile.
 
-## Reconnection
+## Playback confirmation, recovery, and diagnostics
 
-Direct YouTube media URLs may expire.
+Version 0.7 treats recorded YouTube videos as the primary supported use case.
+YouTube live playback remains best-effort and experimental because some current
+HLS manifests play their initial segments and then return HTTP 403 for subsequent
+segments, including in direct mpv tests outside JumaTune. The application retains
+live playback and conservative recovery, but cannot correct upstream segment
+authorization behavior.
 
-When automatic reconnection is implemented, JumaTune should execute yt-dlp again instead of indefinitely reusing an old direct media URL.
+YouTube resolution uses a deliberately small strategy set: `default` and
+`web_embedded`. The first yt-dlp
+extraction uses its default client selection to classify live status. When that
+result confirms recorded media, a second extraction uses
+`youtube:player_client=web_embedded`, which was manually validated to avoid an
+Android VR Googlevideo URL rejected by mpv with HTTP 403. Metadata missing from
+the recorded-client result falls back to the classification result. Confirmed
+live streams and unknown live status return the default-client result unchanged,
+preserving HLS protocol metadata and the existing recovery path.
 
-Reconnection must have limits and backoff intervals to avoid infinite retry loops.
+A successful extraction does not prove that a signed URL will open. If mpv fails
+to confirm playback of confirmed recorded YouTube media with a load/open failure,
+immediate end, early EOF, or load timeout, `PlaybackService` asks the resolver for
+one fresh `default`-strategy result and performs one final load attempt. It does
+not reuse an identical temporary URL. Stop, Quit, connection/IPC recovery,
+command rejection, arbitrary exceptions, direct media, and live media do not
+trigger this source fallback. State and history are written once, after the final
+successful confirmation. There is no client fallback matrix, authentication,
+cookie, PO-token, or external-provider integration. Direct media URLs still
+bypass the resolver.
+
+Version 0.7 keeps `MpvController` responsible for low-level JSON IPC and exposes
+compact load results to `PlaybackService`. A `loadfile` response confirms only
+command acceptance. Actual success requires the mpv 0.32 events `start-file`,
+`file-loaded`, and `playback-restart` within a 20-second bound. `end-file` events
+retain their reason so EOF, Stop, Quit, load failure, and mpv error are not all
+collapsed into an idle transition.
+
+The long-running tray keeps a separate generic mpv event listener. Application
+rules remain in `PlaybackService`, which also derives a safe state for headless
+CLI status calls. Transient states are process-local; confirmed media identity
+continues to be shared through the existing state file.
+
+For confirmed YouTube live media only, `paused-for-cache=true` together with an
+empty cache for 12 seconds starts recovery. JumaTune calls yt-dlp again with the
+original YouTube URL, never the expired Googlevideo stream URL. Recovery permits
+three consecutive failed attempts with bounded backoff. A load confirmed by mpv
+resets the consecutive-failure count and backoff. A later stall
+must still remain empty for 12 seconds, preventing rapid recovery loops. Normal
+short buffering resets the stall timer. Stop and Quit invalidate the in-flight
+operation so late resolver results cannot restart playback. The v0.5 defaults
+remain unchanged: three HLS start segments, three seconds to resume, and a
+30-second live cache target.
+
+An existing but connection-refused IPC socket is treated narrowly as stale. The
+controller safely removes it through its normal startup path, starts mpv, and the
+service restores volume/speed before retrying the playback operation once. mpv
+command errors and a second connection failure are surfaced without another
+restart.
+
+Playback errors use concise Portuguese tray messages and preserve sanitized
+technical detail for CLI/file diagnostics. Known failures are classified as
+`resolver_failure`, `load_failure`, `load_timeout`, or `mpv_error`; load details
+record whether `end-file` reported an error or `playback-restart` was not
+observed instead of falling back to `unknown`. The standard-library rotating log is
+`${XDG_STATE_HOME:-~/.local/state}/jumatune/jumatune.log`, limited to 256 KiB plus
+two backups. Temporary signed Googlevideo URLs are removed before logging.
 
 ## First milestone
 
@@ -337,3 +431,18 @@ Version 0.6.0 turns the existing application into a user-installable Linux deskt
 The `jumatune doctor` command reports the package version, Python, mpv, yt-dlp, GTK/PyGObject/AppIndicator availability, configuration path, and mpv IPC path. Its native desktop imports are lazy and therefore do not make non-tray commands depend on GTK.
 
 This release provides source-based user installation for Linux, primarily validated for Ubuntu/Debian derivatives. It is not a `.deb`, Flatpak, autostart mechanism, or Windows/macOS installer, and it adds no playback features.
+
+## Version 0.7.0
+
+Version 0.7.0 makes the existing playback paths reliable without changing the
+recognizable architecture. `MpvController` confirms and classifies IPC events;
+`PlaybackService` owns application states, cancellation, stale-socket retry,
+history boundaries, and conservative live recovery; `TrayController` maps those
+states to toolkit-independent presentation; and `GtkTrayApplication` performs
+only GTK rendering, background scheduling, and generic event-listener lifecycle.
+
+No new third-party Python dependency or persistent JSON format is introduced.
+Python 3.8, mpv 0.32.0, the system yt-dlp executable, GTK 3/Ayatana AppIndicator,
+the v0.5 HLS defaults, headless commands, favorites/history, and the v0.6 Linux
+installer remain supported. This release does not add playlists, MPRIS, media
+keys, notifications, cloud synchronization, seeking, or new package formats.

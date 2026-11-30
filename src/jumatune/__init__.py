@@ -1,6 +1,6 @@
 """JumaTune playback core."""
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 from .application import (
     ApplicationPlaybackStatus,
@@ -24,10 +24,18 @@ from .player import (
     MpvController,
     MpvError,
     MpvNotRunningError,
+    MpvPlaybackError,
     MpvProtocolError,
     MpvStartError,
     PlaybackStatus,
 )
+from .playback import (
+    PlaybackDiagnostic,
+    PlaybackLoadResult,
+    PlaybackState,
+    PlaybackTermination,
+)
+from .logging_utils import default_log_path
 from .resolver import (
     InvalidMediaUrlError,
     InvalidResolverOutputError,
@@ -73,9 +81,14 @@ __all__ = [
     "MpvController",
     "MpvError",
     "MpvNotRunningError",
+    "MpvPlaybackError",
     "MpvProtocolError",
     "MpvStartError",
     "PlaybackStatus",
+    "PlaybackDiagnostic",
+    "PlaybackLoadResult",
+    "PlaybackState",
+    "PlaybackTermination",
     "InvalidMediaUrlError",
     "InvalidResolverOutputError",
     "MediaExtractionError",
@@ -113,6 +126,7 @@ __all__ = [
     "default_config_path",
     "default_favorites_path",
     "default_history_path",
+    "default_log_path",
     "TrayActionError",
     "TrayController",
     "TrayDependencyError",

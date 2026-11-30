@@ -19,6 +19,7 @@ class LinuxPackagingTests(unittest.TestCase):
         self.home = self.root / "home"
         self.data_home = self.root / "data"
         self.config_home = self.root / "config"
+        self.state_home = self.root / "state"
         self.fake_bin = self.root / "fake-bin"
         self.cache_log = self.root / "cache.log"
         for directory in (
@@ -26,6 +27,7 @@ class LinuxPackagingTests(unittest.TestCase):
             self.data_home,
             self.config_home,
             self.fake_bin,
+            self.state_home,
         ):
             directory.mkdir(parents=True)
         self._create_fake_requirements()
@@ -35,6 +37,7 @@ class LinuxPackagingTests(unittest.TestCase):
                 "HOME": str(self.home),
                 "XDG_DATA_HOME": str(self.data_home),
                 "XDG_CONFIG_HOME": str(self.config_home),
+                "XDG_STATE_HOME": str(self.state_home),
                 "PATH": "{}:/usr/bin:/bin".format(self.fake_bin),
                 "JUMATUNE_CACHE_LOG": str(self.cache_log),
             }
@@ -191,14 +194,18 @@ exit "${JUMATUNE_DESKTOP_CACHE_EXIT:-0}"
 
     def test_uninstall_preserves_data_and_purge_removes_it(self):
         user_data = self.config_home / "jumatune" / "state.json"
+        log_file = self.state_home / "jumatune" / "jumatune.log"
         user_data.parent.mkdir()
         user_data.write_text("{}", encoding="utf-8")
+        log_file.parent.mkdir()
+        log_file.write_text("diagnostic", encoding="utf-8")
         self.assertEqual(self._run("install.sh").returncode, 0)
 
         uninstall = self._run("uninstall.sh")
 
         self.assertEqual(uninstall.returncode, 0, uninstall.stderr)
         self.assertTrue(user_data.exists())
+        self.assertTrue(log_file.exists())
         self.assertFalse((self.data_home / "jumatune").exists())
         self.assertFalse((self.home / ".local/bin/jumatune").exists())
 
@@ -206,6 +213,7 @@ exit "${JUMATUNE_DESKTOP_CACHE_EXIT:-0}"
         purge = self._run("uninstall.sh", "--purge")
         self.assertEqual(purge.returncode, 0, purge.stderr)
         self.assertFalse(user_data.parent.exists())
+        self.assertFalse(log_file.parent.exists())
 
     def test_failed_reinstall_preserves_previous_runtime(self):
         self.assertEqual(self._run("install.sh").returncode, 0)
@@ -221,7 +229,7 @@ exit "${JUMATUNE_DESKTOP_CACHE_EXIT:-0}"
 
     def test_packaging_has_no_developer_home_or_project_venv_dependency(self):
         pyproject = (PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertIn('version = "0.6.0"', pyproject)
+        self.assertIn('version = "0.7.0"', pyproject)
         for path in LINUX_PACKAGING.rglob("*"):
             if not path.is_file():
                 continue

@@ -1,14 +1,16 @@
 import unittest
 from unittest.mock import Mock
 
-from jumatune.application import PlaybackPreferences
+from jumatune.application import ApplicationPlaybackStatus, PlaybackPreferences
 from jumatune.library import FavoriteItem, HistoryItem
 from jumatune.player import MpvError, PlaybackStatus
+from jumatune.playback import PlaybackState
 from jumatune.state import ApplicationState
 from jumatune.tray import (
     TrayController,
     VOLUME_CHOICES,
     format_status_label,
+    format_playback_time,
     pause_action_label,
 )
 
@@ -41,7 +43,7 @@ class TrayPresentationTests(unittest.TestCase):
 
         label = format_status_label(status, state)
 
-        self.assertEqual(label, "Lofi Girl — lofi hip hop radio")
+        self.assertEqual(label, "Lofi Girl — lofi hip hop radio\n▶ Reproduzindo")
         self.assertNotIn("googlevideo", label)
 
     def test_status_reports_idle_and_paused_states(self):
@@ -58,7 +60,7 @@ class TrayPresentationTests(unittest.TestCase):
                 ),
                 ApplicationState(),
             ),
-            "Example (Pausado)",
+            "Example\n⏸ Pausado",
         )
 
     def test_status_never_uses_googlevideo_media_title_without_metadata(self):
@@ -72,7 +74,41 @@ class TrayPresentationTests(unittest.TestCase):
             ApplicationState(),
         )
 
-        self.assertEqual(label, "Reproduzindo")
+        self.assertEqual(label, "Reproduzindo\n▶ Reproduzindo")
+
+    def test_state_labels_recorded_progress_and_live_formatting(self):
+        self.assertEqual(
+            format_status_label(
+                ApplicationPlaybackStatus(
+                    running=True, playback_state=PlaybackState.RESOLVING
+                )
+            ),
+            "Resolvendo URL...",
+        )
+        recorded = ApplicationPlaybackStatus(
+            running=True,
+            playback_state=PlaybackState.PLAYING,
+            idle=False,
+            title="Lofi Beats",
+            uploader="Channel",
+            position=522,
+            duration=1431,
+        )
+        self.assertEqual(
+            format_status_label(recorded),
+            "Channel — Lofi Beats\n▶ 08:42 / 23:51",
+        )
+        live = ApplicationPlaybackStatus(
+            running=True,
+            playback_state=PlaybackState.PAUSED,
+            idle=False,
+            paused=True,
+            title="Live",
+            is_live=True,
+            duration=34,
+        )
+        self.assertEqual(format_status_label(live), "Live\n⏸ LIVE")
+        self.assertEqual(format_playback_time(3661), "1:01:01")
 
 
 class TrayControllerTests(unittest.TestCase):
@@ -94,6 +130,13 @@ class TrayControllerTests(unittest.TestCase):
         self.mpv_controller.get_status.return_value = PlaybackStatus(
             running=True, idle=False, paused=False, media_title="Example"
         )
+        self.playback_service.status.return_value = ApplicationPlaybackStatus(
+            running=True,
+            playback_state=PlaybackState.PLAYING,
+            idle=False,
+            paused=False,
+            title="Example",
+        )
         self.errors = []
         self.quit_handler = Mock()
         self.tray = TrayController(
@@ -105,33 +148,80 @@ class TrayControllerTests(unittest.TestCase):
             self.library_service,
         )
 
-    def test_snapshot_enables_replay_only_when_last_url_exists(self):
+    def test_snapshot_enables_new_url_when_no_operation_is_running(self):
         snapshot = self.tray.snapshot()
 
-        self.assertTrue(snapshot.replay_enabled)
+        self.assertTrue(snapshot.new_url_enabled)
         self.assertEqual(snapshot.volume, 30.0)
         self.assertEqual(snapshot.speed, 1.25)
 
-        self.state_store.load.return_value = ApplicationState()
+        self.playback_service.status.return_value = ApplicationPlaybackStatus(
+            running=True, playback_state=PlaybackState.LOADING
+        )
         snapshot = self.tray.snapshot()
 
-        self.assertFalse(snapshot.replay_enabled)
+        self.assertFalse(snapshot.new_url_enabled)
+        self.assertTrue(snapshot.stop_enabled)
+
+    def test_buffering_and_recovery_labels_have_correct_sensitivity(self):
+        self.playback_service.status.return_value = ApplicationPlaybackStatus(
+            running=True,
+            playback_state=PlaybackState.BUFFERING,
+            idle=False,
+            paused=False,
+            title="Live",
+            is_live=True,
+        )
+        buffering = self.tray.snapshot()
+        self.assertIn("Bufferizando", buffering.status_label)
+        self.assertTrue(buffering.pause_enabled)
+        self.assertTrue(buffering.stop_enabled)
+
+        self.playback_service.status.return_value = ApplicationPlaybackStatus(
+            running=True,
+            playback_state=PlaybackState.RECOVERING,
+            idle=False,
+            title="Live",
+            is_live=True,
+        )
+        recovering = self.tray.snapshot()
+        self.assertEqual(recovering.status_label, "Reconectando live...")
+        self.assertFalse(recovering.pause_enabled)
+        self.assertTrue(recovering.stop_enabled)
+        self.assertFalse(recovering.new_url_enabled)
+
+    def test_error_keeps_new_url_available_and_disables_playback_actions(self):
+        self.playback_service.status.return_value = ApplicationPlaybackStatus(
+            running=True,
+            playback_state=PlaybackState.ERROR,
+            idle=False,
+            last_error="Falha ao reproduzir.",
+        )
+
+        snapshot = self.tray.snapshot()
+
+        self.assertFalse(snapshot.pause_enabled)
+        self.assertFalse(snapshot.stop_enabled)
+        self.assertTrue(snapshot.new_url_enabled)
 
     def test_toggle_pause_pauses_when_playing(self):
         self.assertTrue(self.tray.toggle_pause())
 
-        self.mpv_controller.pause.assert_called_once_with()
-        self.mpv_controller.resume.assert_not_called()
+        self.playback_service.pause.assert_called_once_with()
+        self.playback_service.resume.assert_not_called()
 
     def test_toggle_pause_resumes_when_paused(self):
-        self.mpv_controller.get_status.return_value = PlaybackStatus(
-            running=True, idle=False, paused=True
+        self.playback_service.status.return_value = ApplicationPlaybackStatus(
+            running=True,
+            playback_state=PlaybackState.PAUSED,
+            idle=False,
+            paused=True,
         )
 
         self.assertTrue(self.tray.toggle_pause())
 
-        self.mpv_controller.resume.assert_called_once_with()
-        self.mpv_controller.pause.assert_not_called()
+        self.playback_service.resume.assert_called_once_with()
+        self.playback_service.pause.assert_not_called()
 
     def test_replay_delegates_to_playback_service(self):
         self.assertTrue(self.tray.replay())
@@ -214,20 +304,19 @@ class TrayControllerTests(unittest.TestCase):
     def test_stop_keeps_service_and_tray_alive(self):
         self.assertTrue(self.tray.stop())
 
-        self.mpv_controller.stop.assert_called_once_with()
+        self.playback_service.stop.assert_called_once_with()
         self.quit_handler.assert_not_called()
 
     def test_shutdown_stops_mpv_and_always_quits(self):
-        self.mpv_controller.is_running.return_value = True
-
         succeeded = self.tray.shutdown()
 
         self.assertTrue(succeeded)
+        self.playback_service.cancel_pending.assert_called_once_with()
         self.mpv_controller.shutdown.assert_called_once_with()
+        self.mpv_controller.is_running.assert_not_called()
         self.quit_handler.assert_called_once_with()
 
     def test_shutdown_error_is_reported_and_still_quits(self):
-        self.mpv_controller.is_running.return_value = True
         self.mpv_controller.shutdown.side_effect = MpvError("shutdown failed")
 
         succeeded = self.tray.shutdown()
