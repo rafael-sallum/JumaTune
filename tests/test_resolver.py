@@ -185,6 +185,34 @@ class YouTubeResolverTests(unittest.TestCase):
             ],
         )
 
+    def test_recorded_media_falls_back_to_default_when_web_embedded_has_no_format(self):
+        url = "https://www.youtube.com/watch?v=abc"
+        initial_payload = {
+            "url": "https://default.googlevideo.com/audio",
+            "title": "Default title",
+            "channel": "Default channel",
+            "is_live": False,
+            "protocol": "https",
+            "webpage_url": url,
+        }
+        run_factory = Mock(
+            side_effect=[
+                completed_process(json.dumps(initial_payload)),
+                completed_process(
+                    stderr="ERROR: Requested format is not available",
+                    returncode=1,
+                ),
+            ]
+        )
+
+        result = YouTubeResolver(run_factory=run_factory).resolve(url)
+
+        self.assertEqual(result.stream_url, initial_payload["url"])
+        self.assertEqual(result.title, "Default title")
+        self.assertEqual(result.uploader, "Default channel")
+        self.assertFalse(result.is_live)
+        self.assertEqual(run_factory.call_count, 2)
+
     def test_accepts_short_url_and_falls_back_to_uploader_and_requested_url(self):
         payload = {
             "url": "https://stream.example/audio",

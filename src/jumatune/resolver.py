@@ -100,15 +100,18 @@ class YouTubeResolver:
         self._run_factory = run_factory
 
     def resolve(self, url: str) -> ResolvedMedia:
-        """Resolve YouTube media, selecting ``web_embedded`` only for recordings."""
+        """Resolve YouTube media, refining recordings with ``web_embedded``."""
 
         initial_media = self.resolve_with_strategy(
             url, YouTubeResolutionStrategy.DEFAULT
         )
         if initial_media.is_live is False:
-            recorded_media = self.resolve_with_strategy(
-                url, YouTubeResolutionStrategy.WEB_EMBEDDED
-            )
+            try:
+                recorded_media = self.resolve_with_strategy(
+                    url, YouTubeResolutionStrategy.WEB_EMBEDDED
+                )
+            except NoCompatibleFormatError:
+                return initial_media
             return ResolvedMedia(
                 stream_url=recorded_media.stream_url,
                 title=recorded_media.title or initial_media.title,
